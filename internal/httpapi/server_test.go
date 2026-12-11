@@ -25,7 +25,7 @@ func newTestServer(t *testing.T) (*Server, *db.Store) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	cfg := config.Config{FCName: "Astrovalian", Version: "0.1.0-test"}
+	cfg := config.Config{FCName: "Seventh Dawn", Version: "0.1.0-test"}
 	srv := New(cfg, store, webhook.NewDispatcher(), "unit-test-session-secret")
 	srv.nowFn = func() time.Time {
 		return time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
@@ -89,8 +89,8 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 
 	// 3. Initial setup succeeds once and sets session cookie; second setup returns 409
 	setupRes := doReq(t, h, http.MethodPost, "/api/v1/auth/setup", map[string]string{
-		"fc_name":  "Astrovalian",
-		"world":    "Tonberry",
+		"fc_name":  "Seventh Dawn",
+		"world":    "Balmung",
 		"password": "test-password-123",
 	}, nil, "")
 	if setupRes.Code != http.StatusCreated {
@@ -143,7 +143,7 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 
 	// 6. Log deposit + expense via botKey, then audit via pluginKey (matched & variance)
 	if r := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
-		"kind": "deposit", "member_name": "nedyaR Sol", "amount_gil": 10_000_000, "tx_date": "2026-12-01", "details": "Seed",
+		"kind": "deposit", "member_name": "Tataru Taru", "amount_gil": 10_000_000, "tx_date": "2026-12-01", "details": "Seed",
 	}, nil, botKey); r.Code != http.StatusCreated {
 		t.Fatalf("bot deposit status = %d body=%s", r.Code, r.Body.String())
 	}
@@ -154,7 +154,7 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 	}
 
 	auditRes := doReq(t, h, http.MethodPost, "/api/v1/audits", map[string]any{
-		"actual_gil": 8_000_000, "audited_by": "nedyaR Sol", "notes": "Exact check",
+		"actual_gil": 8_000_000, "audited_by": "Tataru Taru", "notes": "Exact check",
 	}, nil, pluginKey)
 	if auditRes.Code != http.StatusCreated {
 		t.Fatalf("audit status = %d body=%s", auditRes.Code, auditRes.Body.String())
@@ -167,7 +167,7 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 
 	// 7. Delta dedupe & linking to transaction
 	deltaPayload := map[string]any{
-		"observed_at": "2026-12-11T10:00:00Z", "previous_gil": 8_000_000, "new_gil": 8_450_000, "delta_gil": 450_000, "observed_by": "nedyaR Sol",
+		"observed_at": "2026-12-11T10:00:00Z", "previous_gil": 8_000_000, "new_gil": 8_450_000, "delta_gil": 450_000, "observed_by": "Tataru Taru",
 	}
 	d1 := doReq(t, h, http.MethodPost, "/api/v1/chest/deltas", deltaPayload, nil, pluginKey)
 	d2 := doReq(t, h, http.MethodPost, "/api/v1/chest/deltas", deltaPayload, nil, pluginKey)
@@ -184,7 +184,7 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 
 	// 8. Submarine sync + voyage deduplication
 	syncPayload := map[string]any{
-		"captured_by": "nedyaR Sol",
+		"captured_by": "Tataru Taru",
 		"fleet": []map[string]any{
 			{
 				"slot_index": 1, "name": "Nebula", "rank": 120, "build_code": "W+S+C+C+", "route_code": "JORZ",

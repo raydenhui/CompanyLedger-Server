@@ -79,8 +79,8 @@ amounts are signed/unsigned 64-bit integers.
   - Request body (compatible with `CompanyLedger` plugin and `fcfinance audit`):
     ```json
     {
-      "actual_gil": 24814682,
-      "audited_by": "nedyaR Sol",
+      "actual_gil": 12500000,
+      "audited_by": "Tataru Taru",
       "audit_date": "2026-12-11",
       "notes": "Checked in Shirogane",
       "source": "plugin"
