@@ -1,0 +1,71 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps the embedded SQLite database handle.
+type Store struct {
+	sql *sql.DB
+}
+
+// Open opens (or creates) a SQLite database in WAL mode and runs schema migrations.
+func Open(dbPath string) (*Store, error) {
+	if dbPath != ":memory:" {
+		dir := filepath.Dir(dbPath)
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, fmt.Errorf("create data dir: %w", err)
+		}
+	}
+
+	dsn := dbPath
+	if dbPath == ":memory:" {
+		dsn = "file::memory:?cache=shared"
+	}
+
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	conn.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA synchronous = NORMAL;",
+	}
+	if dbPath != ":memory:" {
+		pragmas = append([]string{"PRAGMA journal_mode = WAL;"}, pragmas...)
+	}
+	for _, p := range pragmas {
+		if _, err := conn.Exec(p); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("apply pragma %q: %w", p, err)
+		}
+	}
+
+	s := &Store{sql: conn}
+	if err := s.migrate(); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("run migrations: %w", err)
+	}
+	return s, nil
+}
+
+// Close closes the underlying SQLite connection pool.
+func (s *Store) Close() error {
+	if s == nil || s.sql == nil {
+		return nil
+	}
+	return s.sql.Close()
+}
+
+// Ping verifies database responsiveness.
+func (s *Store) Ping() error {
+	return s.sql.Ping()
+}
