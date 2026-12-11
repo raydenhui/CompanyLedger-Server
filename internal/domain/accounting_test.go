@@ -8,14 +8,14 @@ import (
 func TestComputeOverviewAndReconciliation(t *testing.T) {
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	inputs := []TransactionCreateRequest{
-		{Kind: "deposit", MemberName: "Litah Larkspur", AmountGil: 10_000_000, TxDate: "2026-01-01"},
-		{Kind: "deposit", MemberName: "nedyaR Sol", AmountGil: 5_000_000, TxDate: "2026-01-02"},
+		{Kind: "deposit", MemberName: "Krile Baldesion", AmountGil: 10_000_000, TxDate: "2026-01-01"},
+		{Kind: "deposit", MemberName: "Tataru Taru", AmountGil: 5_000_000, TxDate: "2026-01-02"},
 		{Kind: "expense", Category: "Housing", AmountGil: 4_000_000, TxDate: "2026-01-03"},
 		{Kind: "expense", Category: "sub", AmountGil: 2_000_000, TxDate: "2026-01-04", Details: "Shark parts"},
 		{Kind: "income", Category: "sub", AmountGil: 500_000, TxDate: "2026-01-05", Details: "OJ salvage"},
 		{Kind: "expense", Category: "Housing", Scope: "pass_through", AmountGil: 20_000_000, TxDate: "2026-01-06", Details: "Lottery bid"},
 		{Kind: "income", Category: "Others", Scope: "pass_through", AmountGil: 20_000_000, TxDate: "2026-01-11", Details: "Lottery refund"},
-		{Kind: "loan", MemberName: "Ando Ryuuu", AmountGil: 1_000_000, TxDate: "2026-01-12", NoInterestDays: 10},
+		{Kind: "loan", MemberName: "Urianger Augurelt", AmountGil: 1_000_000, TxDate: "2026-01-12", NoInterestDays: 10},
 	}
 
 	var txs []Transaction
@@ -29,7 +29,7 @@ func TestComputeOverviewAndReconciliation(t *testing.T) {
 	}
 	ordered := ComputeRunningBalances(txs)
 
-	ov := ComputeOverview(FCSettings{FCName: "Astrovalian", World: "Tonberry"}, ordered, nil)
+	ov := ComputeOverview(FCSettings{FCName: "Seventh Dawn", World: "Balmung"}, ordered, nil)
 	if !ov.ReconciliationOK {
 		t.Fatalf("expected reconciliation_ok=true, got false: %+v", ov)
 	}
@@ -59,10 +59,10 @@ func TestComputeOverviewAndReconciliation(t *testing.T) {
 func TestComputeMembersAndLoansOverdueInterest(t *testing.T) {
 	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	tx1, _ := NormalizeTransaction(TransactionCreateRequest{
-		Kind: "deposit", MemberName: "nedyaR Sol", AmountGil: 3_000_000, TxDate: "2026-12-01",
+		Kind: "deposit", MemberName: "Tataru Taru", AmountGil: 3_000_000, TxDate: "2026-12-01",
 	}, "test", now)
 	tx2, _ := NormalizeTransaction(TransactionCreateRequest{
-		Kind: "loan", MemberName: "Ando Ryuuu", AmountGil: 1_000_000, TxDate: "2026-12-01", NoInterestDays: 9,
+		Kind: "loan", MemberName: "Urianger Augurelt", AmountGil: 1_000_000, TxDate: "2026-12-01", NoInterestDays: 9,
 	}, "test", now)
 	// Due date 2026-12-10 -> 2 overdue days at 10%/day -> 1,000,000 * 1.1^2 = 1,210,000
 	resp := ComputeMembersAndLoans(nil, []Transaction{tx1, tx2}, 1000, now)

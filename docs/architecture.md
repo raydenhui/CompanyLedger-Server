@@ -92,7 +92,7 @@ the database stores full time-series history:
 
 ## Google Sheets Migration & Export
 
-To make transitioning from `Astrovalian Finance Report` (and any similar FC spreadsheets) seamless:
+To make transitioning from legacy FC spreadsheets (such as `FormRecord(Current)` CSV exports) seamless:
 
 1. **One-time importer:** Import historical `FormRecord(Current)` CSV exports (mapping all 27
    columns including legacy `Company investment` rows into `pass_through` / `operating` ledger
