@@ -66,7 +66,7 @@ html, body {
 }
 
 .auth-card {
-  inline-size: min(100%, 420px);
+  inline-size: min(100%, 440px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -74,6 +74,39 @@ html, body {
   box-shadow: var(--shadow);
   display: grid;
   gap: 1.25rem;
+}
+
+.auth-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.lang-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.lang-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.lang-select {
+  font-size: 0.82rem;
+  padding: 0.28rem 0.5rem;
+  min-block-size: 32px;
+}
+
+:where(button, select, input, textarea, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* App Shell */

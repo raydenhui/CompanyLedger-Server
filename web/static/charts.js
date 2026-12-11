@@ -1,6 +1,14 @@
 (() => {
   const SVG_NS = "http://www.w3.org/2000/svg";
 
+  function tr(key, fallback) {
+    return window.CompanyLedgerI18n?.t(key) || fallback;
+  }
+
+  function trCategory(raw) {
+    return window.CompanyLedgerI18n?.tCategory(raw) || raw;
+  }
+
   function el(tag, attrs = {}, text = null) {
     const node = document.createElementNS(SVG_NS, tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -17,12 +25,17 @@
     return String(v);
   }
 
+  function truncateLabel(raw, maxLen) {
+    if (!raw || raw.length <= maxLen) return raw || "";
+    return `${raw.slice(0, maxLen - 1)}…`;
+  }
+
   function renderBalanceChart(container, points) {
     container.replaceChildren();
     if (!points || points.length === 0) {
       const p = document.createElement("p");
       p.className = "muted text-sm";
-      p.textContent = "Record transactions to view chest balance history.";
+      p.textContent = tr("dash.chart.balanceEmpty", "Record transactions to view chest balance history.");
       container.append(p);
       return;
     }
@@ -48,7 +61,7 @@
     const svg = el("svg", {
       viewBox: `0 0 ${w} ${h}`,
       role: "img",
-      "aria-label": "Chest balance trend over time",
+      "aria-label": tr("dash.chart.balanceAria", "Chest balance trend over time"),
     });
 
     // Horizontal guide lines
@@ -84,7 +97,7 @@
     if (!items || items.length === 0) {
       const p = document.createElement("p");
       p.className = "muted text-sm";
-      p.textContent = "No operating expenses recorded yet.";
+      p.textContent = tr("dash.chart.expenseEmpty", "No operating expenses recorded yet.");
       container.append(p);
       return;
     }
@@ -94,20 +107,21 @@
     const rowH = 28;
     const h = top.length * rowH + 10;
     const w = 520;
-    const labelW = 165;
-    const barMaxW = 240;
+    const labelW = 175;
+    const barMaxW = 230;
 
     const svg = el("svg", {
       viewBox: `0 0 ${w} ${h}`,
       role: "img",
-      "aria-label": "Operating expense breakdown by category",
+      "aria-label": tr("dash.chart.expenseAria", "Operating expense breakdown by category"),
     });
 
     top.forEach((item, idx) => {
       const y = idx * rowH + 6;
       const bw = Math.max(4, (item.amount_gil / maxAmt) * barMaxW);
+      const label = truncateLabel(trCategory(item.category), 22);
       svg.append(
-        el("text", { x: 0, y: y + 14, fill: "currentColor", "font-size": "11" }, item.category.slice(0, 24)),
+        el("text", { x: 0, y: y + 14, fill: "currentColor", "font-size": "11" }, label),
         el("rect", { x: labelW, y: y + 3, width: barMaxW, height: 14, rx: 4, fill: "currentColor", "fill-opacity": "0.08" }),
         el("rect", { x: labelW, y: y + 3, width: bw.toFixed(1), height: 14, rx: 4, fill: "var(--accent)" }),
         el("text", { x: labelW + barMaxW + 8, y: y + 14, fill: "currentColor", "fill-opacity": "0.8", "font-size": "11" }, `${compactGil(item.amount_gil)} (${item.percent.toFixed(1)}%)`)
