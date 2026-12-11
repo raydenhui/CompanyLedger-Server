@@ -1,0 +1,124 @@
+(() => {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function el(tag, attrs = {}, text = null) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, String(v));
+    }
+    if (text !== null) node.textContent = text;
+    return node;
+  }
+
+  function compactGil(v) {
+    const abs = Math.abs(v);
+    if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+    if (abs >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
+    return String(v);
+  }
+
+  function renderBalanceChart(container, points) {
+    container.replaceChildren();
+    if (!points || points.length === 0) {
+      const p = document.createElement("p");
+      p.className = "muted text-sm";
+      p.textContent = "Record transactions to view chest balance history.";
+      container.append(p);
+      return;
+    }
+
+    const w = 520;
+    const h = 190;
+    const padL = 56;
+    const padR = 14;
+    const padT = 14;
+    const padB = 26;
+    const innerW = w - padL - padR;
+    const innerH = h - padT - padB;
+
+    const vals = points.map((p) => p.chest_balance_gil);
+    let minV = Math.min(0, ...vals);
+    let maxV = Math.max(...vals);
+    if (maxV === minV) maxV = minV + 1;
+
+    const xOf = (i) =>
+      points.length === 1 ? padL + innerW / 2 : padL + (i / (points.length - 1)) * innerW;
+    const yOf = (v) => padT + innerH - ((v - minV) / (maxV - minV)) * innerH;
+
+    const svg = el("svg", {
+      viewBox: `0 0 ${w} ${h}`,
+      role: "img",
+      "aria-label": "Chest balance trend over time",
+    });
+
+    // Horizontal guide lines
+    for (let t = 0; t <= 3; t++) {
+      const val = minV + ((maxV - minV) * t) / 3;
+      const y = yOf(val);
+      svg.append(
+        el("line", { x1: padL, y1: y, x2: w - padR, y2: y, stroke: "currentColor", "stroke-opacity": "0.12" }),
+        el("text", { x: padL - 6, y: y + 4, "text-anchor": "end", fill: "currentColor", "fill-opacity": "0.65", "font-size": "10" }, compactGil(Math.round(val)))
+      );
+    }
+
+    const linePts = points.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.chest_balance_gil).toFixed(1)}`).join(" ");
+    const areaPts = `${xOf(0).toFixed(1)},${yOf(minV).toFixed(1)} ${linePts} ${xOf(points.length - 1).toFixed(1)},${yOf(minV).toFixed(1)}`;
+
+    svg.append(
+      el("polygon", { points: areaPts, fill: "var(--accent)", "fill-opacity": "0.14" }),
+      el("polyline", { points: linePts, fill: "none", stroke: "var(--accent)", "stroke-width": "2.4", "stroke-linejoin": "round", "stroke-linecap": "round" })
+    );
+
+    const last = points[points.length - 1];
+    svg.append(
+      el("circle", { cx: xOf(points.length - 1), cy: yOf(last.chest_balance_gil), r: 4, fill: "var(--accent)" }),
+      el("text", { x: padL, y: h - 6, fill: "currentColor", "fill-opacity": "0.65", "font-size": "10" }, points[0].date),
+      el("text", { x: w - padR, y: h - 6, "text-anchor": "end", fill: "currentColor", "fill-opacity": "0.65", "font-size": "10" }, last.date)
+    );
+
+    container.append(svg);
+  }
+
+  function renderExpenseChart(container, items) {
+    container.replaceChildren();
+    if (!items || items.length === 0) {
+      const p = document.createElement("p");
+      p.className = "muted text-sm";
+      p.textContent = "No operating expenses recorded yet.";
+      container.append(p);
+      return;
+    }
+
+    const top = items.slice(0, 6);
+    const maxAmt = Math.max(1, ...top.map((x) => x.amount_gil));
+    const rowH = 28;
+    const h = top.length * rowH + 10;
+    const w = 520;
+    const labelW = 165;
+    const barMaxW = 240;
+
+    const svg = el("svg", {
+      viewBox: `0 0 ${w} ${h}`,
+      role: "img",
+      "aria-label": "Operating expense breakdown by category",
+    });
+
+    top.forEach((item, idx) => {
+      const y = idx * rowH + 6;
+      const bw = Math.max(4, (item.amount_gil / maxAmt) * barMaxW);
+      svg.append(
+        el("text", { x: 0, y: y + 14, fill: "currentColor", "font-size": "11" }, item.category.slice(0, 24)),
+        el("rect", { x: labelW, y: y + 3, width: barMaxW, height: 14, rx: 4, fill: "currentColor", "fill-opacity": "0.08" }),
+        el("rect", { x: labelW, y: y + 3, width: bw.toFixed(1), height: 14, rx: 4, fill: "var(--accent)" }),
+        el("text", { x: labelW + barMaxW + 8, y: y + 14, fill: "currentColor", "fill-opacity": "0.8", "font-size": "11" }, `${compactGil(item.amount_gil)} (${item.percent.toFixed(1)}%)`)
+      );
+    });
+
+    container.append(svg);
+  }
+
+  window.CompanyLedgerCharts = {
+    renderBalanceChart,
+    renderExpenseChart,
+  };
+})();

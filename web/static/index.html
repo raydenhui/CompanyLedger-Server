@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>CompanyLedger — Free Company Finance &amp; Workshop</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111827'/%3E%3Cpath d='M16 5l9 5v12l-9 5-9-5V10l9-5z' fill='none' stroke='%23eab308' stroke-width='2.4'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23eab308'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="live-announcer" class="visually-hidden" aria-live="polite"></div>
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <!-- Setup / Login Screen -->
+  <main id="auth-screen" class="auth-shell" hidden>
+    <section class="auth-card">
+      <div class="brand-lockup">
+        <span class="brand-badge" aria-hidden="true">CL</span>
+        <div>
+          <h1 id="auth-title">CompanyLedger</h1>
+          <p id="auth-subtitle" class="muted">Self-hosted FFXIV Free Company Treasury</p>
+        </div>
+      </div>
+
+      <form id="setup-form" class="stack" hidden novalidate>
+        <p class="banner banner-info">First-time setup: create an admin password and name your Free Company.</p>
+        <div class="field">
+          <label for="setup-fc-name">Free Company Name</label>
+          <input id="setup-fc-name" name="fc_name" type="text" required placeholder="e.g. Astrovalian" data-error="setup-fc-err">
+          <span id="setup-fc-err" class="error-msg">Enter your Free Company name.</span>
+        </div>
+        <div class="field">
+          <label for="setup-world">Home World (optional)</label>
+          <input id="setup-world" name="world" type="text" placeholder="e.g. Tonberry">
+        </div>
+        <div class="field">
+          <label for="setup-password">Admin Password (min 8 characters)</label>
+          <input id="setup-password" name="password" type="password" required minlength="8" autocomplete="new-password" data-error="setup-pw-err">
+          <span id="setup-pw-err" class="error-msg">Password must be at least 8 characters.</span>
+        </div>
+        <p id="setup-error" class="form-error" hidden></p>
+        <button type="submit" class="btn btn-primary btn-full">Initialize Server</button>
+      </form>
+
+      <form id="login-form" class="stack" hidden novalidate>
+        <div class="field">
+          <label for="login-password">Admin Password</label>
+          <input id="login-password" name="password" type="password" required autocomplete="current-password" data-error="login-pw-err">
+          <span id="login-pw-err" class="error-msg">Enter your password.</span>
+        </div>
+        <p id="login-error" class="form-error" hidden></p>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        <a id="discord-login-btn" class="btn btn-discord btn-full" href="/api/v1/auth/discord/login" hidden>Sign in with Discord</a>
+      </form>
+    </section>
+  </main>
+
+  <!-- Main App Shell -->
+  <div id="app-shell" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand-lockup">
+          <span class="brand-badge" aria-hidden="true">CL</span>
+          <div class="min-w-0">
+            <div id="sidebar-fc-name" class="brand-title">CompanyLedger</div>
+            <div id="sidebar-world" class="brand-sub muted">Self-Hosted</div>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Primary navigation">
+        <button type="button" class="nav-item is-active" data-view="dashboard">Dashboard</button>
+        <button type="button" class="nav-item" data-view="ledger">Ledger</button>
+        <button type="button" class="nav-item" data-view="members">Members &amp; Loans</button>
+        <button type="button" class="nav-item" data-view="audits">Audits &amp; Deltas</button>
+        <button type="button" class="nav-item" data-view="submarines">Submarines</button>
+        <button type="button" class="nav-item admin-only" data-view="settings">Settings</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-pill">
+          <span id="current-user-label" class="truncate">Guest</span>
+          <span id="current-role-badge" class="badge">readonly</span>
+        </div>
+        <div class="sidebar-actions">
+          <button type="button" id="theme-toggle" class="btn btn-ghost btn-sm" aria-label="Toggle color theme">Theme</button>
+          <button type="button" id="auth-action-btn" class="btn btn-ghost btn-sm">Sign Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="page-header">
+        <div>
+          <h1 id="page-title">Dashboard</h1>
+          <p id="page-subtitle" class="muted">Free Company treasury &amp; workshop overview</p>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="btn-refresh" class="btn btn-ghost">Refresh</button>
+          <button type="button" id="btn-quick-audit" class="btn btn-secondary writer-only">Record Audit</button>
+          <button type="button" id="btn-quick-tx" class="btn btn-primary writer-only">+ Transaction</button>
+        </div>
+      </header>
+
+      <!-- View: Dashboard -->
+      <section id="view-dashboard" class="view-section">
+        <div id="kpi-grid" class="kpi-grid"></div>
+        <div id="recon-strip" class="recon-strip"></div>
+
+        <div class="charts-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Chest Balance History</h2>
+              <span class="muted text-sm">Chronological Gil trend</span>
+            </div>
+            <div id="chart-balance" class="chart-box"></div>
+          </article>
+          <article class="card">
+            <div class="card-head">
+              <h2>Operating Expense Breakdown</h2>
+              <span class="muted text-sm">Excludes pass-through bids</span>
+            </div>
+            <div id="chart-expenses" class="chart-box"></div>
+          </article>
+        </div>
+
+        <div class="split-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Latest Chest Audit</h2>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="audits">View All</button>
+            </div>
+            <div id="dashboard-audit-box"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Workshop Summary</h2>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto="submarines">Open Fleet</button>
+            </div>
+            <div id="dashboard-subs-box"></div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Recent Transactions</h2>
+            <button type="button" class="btn btn-ghost btn-sm" data-goto="ledger">Open Ledger</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Type</th><th>Category</th><th>Scope</th><th>Member</th><th class="num">Chest Flow</th><th class="num">Balance</th><th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="dashboard-recent-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- View: Ledger -->
+      <section id="view-ledger" class="view-section" hidden>
+        <article class="card">
+          <div class="toolbar">
+            <search class="search-bar">
+              <label for="ledger-search" class="visually-hidden">Search ledger</label>
+              <input id="ledger-search" type="search" placeholder="Search member, category, details, or date...">
+              <select id="ledger-kind-filter" aria-label="Filter by transaction kind">
+                <option value="">All types</option>
+                <option value="deposit">Deposit</option>
+                <option value="income">Income</option>
+                <option value="expense">Expense</option>
+                <option value="loan">Loan</option>
+                <option value="repayment">Repayment</option>
+                <option value="legacy_investment">Legacy Investment</option>
+              </select>
+              <select id="ledger-scope-filter" aria-label="Filter by scope">
+                <option value="">All scopes</option>
+                <option value="operating">Operating</option>
+                <option value="member_capital">Member Capital</option>
+                <option value="pass_through">Pass-Through</option>
+              </select>
+            </search>
+            <div class="toolbar-actions">
+              <button type="button" id="btn-import-csv" class="btn btn-secondary admin-only">Import Sheet CSV</button>
+              <a id="btn-export-csv" class="btn btn-ghost" href="/api/v1/export/transactions.csv">Export CSV</a>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Type</th><th>Category</th><th>Scope</th><th>Member</th><th class="num">Amount</th><th class="num">Chest Flow</th><th class="num">Balance</th><th>Source</th><th>Details</th><th class="admin-only">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-body"></tbody>
+            </table>
+          </div>
+          <p id="ledger-count" class="muted text-sm mt-2"></p>
+        </article>
+      </section>
+
+      <!-- View: Members & Loans -->
+      <section id="view-members" class="view-section" hidden>
+        <div class="split-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Member Contributions &amp; Balances</h2>
+              <button type="button" id="btn-add-member" class="btn btn-secondary btn-sm admin-only">+ Member</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Member</th><th class="num">Total Deposit</th><th>Share</th><th class="num">Borrowed</th><th class="num">Repaid</th><th class="num">Arrears</th><th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="members-body"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Active Loans &amp; Compound Interest</h2>
+              <span id="loans-rate-badge" class="badge">10%/day overdue</span>
+            </div>
+            <div id="active-loans-box"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- View: Audits & Deltas -->
+      <section id="view-audits" class="view-section" hidden>
+        <div class="split-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Append-Only Chest Audit History</h2>
+              <button type="button" id="btn-audits-new" class="btn btn-primary btn-sm writer-only">Record Audit</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th><th>Audited By</th><th class="num">Actual</th><th class="num">Expected</th><th class="num">Variance</th><th>Status</th><th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="audits-body"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Plugin Observed Chest Gil Deltas</h2>
+              <span class="muted text-sm">Convert deltas to ledger entries</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Observed (UTC)</th><th class="num">Delta</th><th class="num">New Balance</th><th>By</th><th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="deltas-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- View: Submarines & Workshop -->
+      <section id="view-submarines" class="view-section" hidden>
+        <div id="subs-roi-grid" class="kpi-grid"></div>
+
+        <article class="card mt-4">
+          <div class="card-head">
+            <h2>Active 4-Submarine Fleet</h2>
+            <span id="subs-stock-pill" class="badge">Awaiting sync</span>
+          </div>
+          <div id="subs-fleet-grid" class="fleet-grid"></div>
+        </article>
+
+        <article class="card mt-4">
+          <div class="card-head">
+            <h2>Historical Voyages &amp; Salvage Loot</h2>
+            <span class="muted text-sm">Deduplicated per Workshop visit</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Completed</th><th>Submarine</th><th>Route</th><th class="num">Salvaged Accessories</th><th class="num">Total Vendor</th><th>Loot Drops</th>
+                </tr>
+              </thead>
+              <tbody id="voyages-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- View: Settings -->
+      <section id="view-settings" class="view-section admin-only" hidden>
+        <div class="split-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Free Company Settings</h2>
+            </div>
+            <form id="settings-form" class="stack" novalidate>
+              <div class="field">
+                <label for="set-fc-name">Free Company Name</label>
+                <input id="set-fc-name" type="text" required>
+              </div>
+              <div class="field">
+                <label for="set-world">World</label>
+                <input id="set-world" type="text" placeholder="e.g. Tonberry">
+              </div>
+              <div class="field">
+                <label for="set-loan-bps">Overdue Loan Daily Rate (bps, 1000 = 10%/day)</label>
+                <input id="set-loan-bps" type="number" min="0" max="10000" required>
+              </div>
+              <label class="checkbox-row">
+                <input id="set-public-readonly" type="checkbox">
+                <span>Allow public read-only dashboard viewing without login</span>
+              </label>
+              <button type="submit" class="btn btn-primary">Save Settings</button>
+            </form>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Scoped API Keys (Plugin &amp; Discord Bot)</h2>
+            </div>
+            <form id="apikey-form" class="inline-form" novalidate>
+              <input id="apikey-label" type="text" required placeholder="Label (e.g. Main PC Plugin)" aria-label="API Key Label">
+              <select id="apikey-scope" aria-label="API Key Scope">
+                <option value="plugin_sync">plugin_sync (Dalamud)</option>
+                <option value="discord_bot">discord_bot (fcfinance)</option>
+                <option value="readonly">readonly</option>
+              </select>
+              <button type="submit" class="btn btn-primary">Create Key</button>
+            </form>
+            <div id="new-apikey-banner" class="banner banner-warn mt-3" hidden>
+              <div>
+                <strong>Copy this API key now — it is shown once:</strong>
+                <div class="copy-row mt-2">
+                  <code id="new-apikey-value"></code>
+                  <button type="button" id="btn-copy-apikey" class="btn btn-sm btn-secondary">Copy</button>
+                </div>
+              </div>
+            </div>
+            <div class="table-wrap mt-3">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Label</th><th>Scope</th><th>Prefix</th><th>Last Used</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody id="apikeys-body"></tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+
+        <article class="card mt-4">
+          <div class="card-head">
+            <h2>Discord Webhooks</h2>
+          </div>
+          <form id="webhook-form" class="stack" novalidate>
+            <div class="inline-form">
+              <input id="wh-name" type="text" required placeholder="Channel label (e.g. #fc-ledger)" aria-label="Webhook Name">
+              <input id="wh-url" type="url" required placeholder="https://discord.com/api/webhooks/..." aria-label="Webhook URL">
+              <button type="submit" class="btn btn-primary">Add Webhook</button>
+            </div>
+            <div class="checks-row">
+              <label class="checkbox-row"><input id="wh-audit" type="checkbox" checked><span>Notify on Chest Audit</span></label>
+              <label class="checkbox-row"><input id="wh-tx" type="checkbox" checked><span>Notify on Transaction</span></label>
+              <label class="checkbox-row"><input id="wh-delta" type="checkbox"><span>Notify on Gil Delta</span></label>
+              <label class="checkbox-row">
+                <span>Min Delta (Gil):</span>
+                <input id="wh-mindelta" type="number" min="0" value="100000" class="input-sm">
+              </label>
+            </div>
+          </form>
+          <div class="table-wrap mt-3">
+            <table class="data-table">
+              <thead>
+                <tr><th>Name</th><th>Endpoint</th><th>Triggers</th><th>Action</th></tr>
+              </thead>
+              <tbody id="webhooks-body"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Add Transaction -->
+  <dialog id="tx-dialog" aria-labelledby="tx-dialog-title">
+    <div class="dialog-head">
+      <h1 id="tx-dialog-title">Log Transaction</h1>
+      <button type="button" class="btn-icon" data-close-dialog="tx-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <form id="tx-form" class="stack" novalidate>
+      <input type="hidden" id="tx-delta-id">
+      <div class="form-grid">
+        <div class="field">
+          <label for="tx-kind">Transaction Type</label>
+          <select id="tx-kind" required>
+            <option value="deposit">Deposit</option>
+            <option value="income">Company Income</option>
+            <option value="expense">Company Expense</option>
+            <option value="loan">Member Loan</option>
+            <option value="repayment">Loan Repayment</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="tx-scope">Accounting Scope</label>
+          <select id="tx-scope">
+            <option value="">Automatic (Recommended)</option>
+            <option value="operating">Operating</option>
+            <option value="pass_through">Pass-Through (Lottery / Refund)</option>
+            <option value="member_capital">Member Capital</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field" id="tx-member-field">
+          <label for="tx-member">Member Name</label>
+          <input id="tx-member" type="text" list="member-suggestions" placeholder="Character name">
+          <datalist id="member-suggestions"></datalist>
+        </div>
+        <div class="field" id="tx-category-field">
+          <label for="tx-category">Category</label>
+          <input id="tx-category" type="text" list="category-suggestions" placeholder="Category">
+          <datalist id="category-suggestions">
+            <option value="Submarine / Workshop"></option>
+            <option value="Market Board / Crafting"></option>
+            <option value="Housing"></option>
+            <option value="Consumables Buying"></option>
+            <option value="Member Continuing Fund"></option>
+            <option value="Others"></option>
+          </datalist>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="tx-date">Date</label>
+          <input id="tx-date" type="date" required>
+        </div>
+        <div class="field">
+          <label for="tx-amount">Amount (Gil)</label>
+          <input id="tx-amount" type="number" min="1" step="1" required placeholder="450000" data-error="tx-amt-err">
+          <span id="tx-amt-err" class="error-msg">Enter a positive integer Gil amount.</span>
+        </div>
+      </div>
+      <div class="field" id="tx-nointerest-field" hidden>
+        <label for="tx-nointerest">No-Interest Period (Days)</label>
+        <input id="tx-nointerest" type="number" min="0" value="14">
+      </div>
+      <div class="field">
+        <label for="tx-details">Details / Notes</label>
+        <input id="tx-details" type="text" placeholder="Optional details (e.g. OJ route salvage, 1000 MRM)">
+      </div>
+      <p id="tx-form-error" class="form-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="tx-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Transaction</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Record Chest Audit -->
+  <dialog id="audit-dialog" aria-labelledby="audit-dialog-title">
+    <div class="dialog-head">
+      <h1 id="audit-dialog-title">Record Company Chest Audit</h1>
+      <button type="button" class="btn-icon" data-close-dialog="audit-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <form id="audit-form" class="stack" novalidate>
+      <div class="field">
+        <label for="audit-actual">Actual In-Game Chest Gil</label>
+        <input id="audit-actual" type="number" min="0" step="1" required placeholder="24814682" data-error="audit-amt-err">
+        <span id="audit-amt-err" class="error-msg">Enter a non-negative Gil balance.</span>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="audit-by">Audited By</label>
+          <input id="audit-by" type="text" placeholder="Officer name">
+        </div>
+        <div class="field">
+          <label for="audit-date">Audit Date</label>
+          <input id="audit-date" type="date" required>
+        </div>
+      </div>
+      <div class="field">
+        <label for="audit-notes">Notes (optional)</label>
+        <input id="audit-notes" type="text" placeholder="e.g. Verified in Shirogane Mist chest">
+      </div>
+      <p id="audit-form-error" class="form-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="audit-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Audit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Add / Update Member -->
+  <dialog id="member-dialog" aria-labelledby="member-dialog-title">
+    <div class="dialog-head">
+      <h1 id="member-dialog-title">Add or Update FC Member</h1>
+      <button type="button" class="btn-icon" data-close-dialog="member-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <form id="member-form" class="stack" novalidate>
+      <div class="field">
+        <label for="mem-name">FFXIV Character Name</label>
+        <input id="mem-name" type="text" required placeholder="e.g. Litah Larkspur">
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="mem-discord">Discord User ID (optional, for OAuth2)</label>
+          <input id="mem-discord" type="text" placeholder="18-digit Discord ID">
+        </div>
+        <div class="field">
+          <label for="mem-role">Role</label>
+          <select id="mem-role">
+            <option value="member">Member (Read-Only)</option>
+            <option value="officer">Officer (Can Edit &amp; Manage)</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+      </div>
+      <p id="member-form-error" class="form-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="member-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Member</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Import Google Sheet CSV -->
+  <dialog id="import-dialog" aria-labelledby="import-dialog-title">
+    <div class="dialog-head">
+      <h1 id="import-dialog-title">Import Google Sheet CSV (FormRecord)</h1>
+      <button type="button" class="btn-icon" data-close-dialog="import-dialog" aria-label="Close dialog">&times;</button>
+    </div>
+    <form id="import-form" class="stack" novalidate>
+      <p class="muted text-sm">Export the <code>FormRecord(Current)</code> tab from Google Sheets as CSV and upload it here. Re-importing is idempotent.</p>
+      <div class="field">
+        <label for="import-file">Choose CSV File</label>
+        <input id="import-file" type="file" accept=".csv,text/csv">
+      </div>
+      <div class="field">
+        <label for="import-text">Or Paste CSV Contents</label>
+        <textarea id="import-text" rows="6" placeholder="Paste FormRecord(Current) CSV lines..."></textarea>
+      </div>
+      <p id="import-form-error" class="form-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="import-dialog">Cancel</button>
+        <button type="submit" class="btn btn-primary">Import Rows</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/charts.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>
