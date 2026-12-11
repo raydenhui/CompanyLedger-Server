@@ -1,0 +1,38 @@
+## Environment & Secrets
+.env
+.env.*
+*.pem
+*.key
+
+## SQLite & Runtime Data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+## Build & Test Outputs
+bin/
+obj/
+dist/
+build/
+out/
+coverage/
+test-results/
+TestResults/
+.pytest_cache/
+__pycache__/
+*.pyc
+node_modules/
+
+## Editors & OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
