@@ -31,13 +31,11 @@ Run full HTTP integration tests against an ephemeral SQLite database (`:memory:`
 
 ## Tier 3: Container Smoke & Memory Footprint Checklist
 
-Before tagging a release or changing container/runtime dependencies, verify single-container
-behavior locally:
+Run `./scripts/smoke-docker.sh` or verify manually before tagging a release:
 
 1. Start the container with a fresh volume (`docker compose up -d --build`).
 2. Check `/api/v1/health` returns `200` within 5 seconds.
-3. Inspect container memory usage (`docker stats --no-stream`) and confirm idle RSS stays within the
-   lightweight target budget (`<= 30 MB` for Go or `<= 80 MB` for Python/.NET).
+3. Inspect container memory usage (`docker stats --no-stream`) and confirm idle RSS stays `<= 30 MB` within the `64m` container limit.
 4. Verify Web UI login, API key creation, a Chest audit round-trip from `CompanyLedger`, and a
    query/log round-trip from `nedyaR-cogs/fcfinance`.
 5. Restart the container and confirm SQLite WAL persistence across restarts.

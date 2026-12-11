@@ -9,13 +9,18 @@ permissions:
   contents: read
 
 jobs:
-  foundation-checks:
-    name: Validate foundation & syntax
+  foundation-and-go:
+    name: Validate, test Go, and build container
     runs-on: ubuntu-latest
 
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -25,7 +30,7 @@ jobs:
       - name: Install PyYAML
         run: python -m pip install --quiet pyyaml
 
-      - name: Validate foundation files, JSON, and YAML
+      - name: Validate foundation files, JSON, YAML, and shell scripts
         run: |
           python - <<'EOF'
           import json
@@ -37,6 +42,8 @@ jobs:
               "README.md",
               "AGENTS.md",
               "SECURITY.md",
+              "Dockerfile",
+              "docker-compose.yml",
               "docs/architecture.md",
               "docs/api-contract.md",
               "docs/testing.md",
@@ -44,10 +51,10 @@ jobs:
           ]
           missing = [p for p in required_files if not Path(p).is_file()]
           if missing:
-              raise SystemExit(f"Missing required foundation files: {missing}")
+              raise SystemExit(f"Missing required files: {missing}")
 
           for path in sorted(Path(".").rglob("*.json")):
-              if ".git" in path.parts or "node_modules" in path.parts:
+              if ".git" in path.parts or "node_modules" in path.parts or ".cache" in path.parts:
                   continue
               json.loads(path.read_text(encoding="utf-8"))
               print(f"JSON OK: {path}")
@@ -56,15 +63,34 @@ jobs:
               for path in sorted(Path(".github").rglob(pattern)):
                   yaml.safe_load(path.read_text(encoding="utf-8"))
                   print(f"YAML OK: {path}")
+          yaml.safe_load(Path("docker-compose.yml").read_text(encoding="utf-8"))
+          print("YAML OK: docker-compose.yml")
           EOF
 
-      - name: Validate shell scripts syntax
-        run: |
           shopt -s nullglob
           scripts=(scripts/*.sh)
           if [[ ${#scripts[@]} -gt 0 ]]; then
             bash -n "${scripts[@]}"
             echo "Validated ${#scripts[@]} shell script(s)."
-          else
-            echo "No scripts/*.sh present yet (Phase 1 foundation)."
           fi
+
+      - name: Run Go vet and tests
+        run: |
+          go vet ./...
+          go test -race -v -cover ./... | tee test-output.txt
+
+      - name: Verify minimum Go test count
+        env:
+          MINIMUM_TESTS: "5"
+        run: |
+          passed=$(grep -c '^--- PASS:' test-output.txt || true)
+          echo "Go tests passed: $passed (floor: $MINIMUM_TESTS)"
+          if [[ "$passed" -lt "$MINIMUM_TESTS" ]]; then
+            echo "Fewer Go tests passed ($passed) than floor ($MINIMUM_TESTS)." >&2
+            exit 1
+          fi
+
+      - name: Build Docker image and verify binary size
+        run: |
+          docker build -t companyledger-server:ci .
+          docker image inspect companyledger-server:ci --format '{{.Size}}'

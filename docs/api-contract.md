@@ -16,13 +16,16 @@ amounts are signed/unsigned 64-bit integers.
 
 ## Authentication & API Keys
 
-- `GET /api/v1/auth/me` — current Web UI user and role (`admin`, `officer`, `member`).
-- `POST /api/v1/auth/login` — local admin login (when Discord OAuth2 is not configured).
-- `GET /api/v1/auth/discord/callback` — Discord OAuth2 login flow.
+- `GET /api/v1/auth/me` — current session state (`authenticated`, `setup_required`, `role`, `fc_name`, `discord_oauth_enabled`, `public_readonly`).
+- `POST /api/v1/auth/setup` — first-run admin password + FC name setup (returns `409 Conflict` once initialized).
+- `POST /api/v1/auth/login` — local admin login.
+- `GET /api/v1/auth/discord/login` & `GET /api/v1/auth/discord/callback` — Discord OAuth2 login flow.
 - `POST /api/v1/auth/logout` — clear session cookie.
+- `GET /api/v1/settings` & `PUT /api/v1/settings` — configure FC name, home world, overdue daily interest rate, and public read-only toggle.
 - `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` — manage
   scoped Bearer keys (`plugin_sync`, `discord_bot`, `readonly`); plaintext key is shown once on
   creation.
+- `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `DELETE /api/v1/webhooks/{id}` — manage outbound Discord webhooks (masked URLs in responses).
 
 ## Overview & KPIs
 

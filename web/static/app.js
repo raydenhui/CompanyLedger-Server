@@ -1,0 +1,997 @@
+(() => {
+  const state = {
+    me: null,
+    view: "dashboard",
+    overview: null,
+    transactions: [],
+    members: null,
+    audits: [],
+    deltas: [],
+    submarines: null,
+    settings: null,
+    apiKeys: [],
+    webhooks: [],
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtGil(v) {
+    return `${Number(v || 0).toLocaleString()} Gil`;
+  }
+
+  function fmtSignedGil(v) {
+    const n = Number(v || 0);
+    return `${n >= 0 ? "+" : ""}${n.toLocaleString()} Gil`;
+  }
+
+  function td(text, cls = "") {
+    const cell = document.createElement("td");
+    if (cls) cell.className = cls;
+    cell.textContent = text ?? "";
+    return cell;
+  }
+
+  function badge(text, variant = "") {
+    const span = document.createElement("span");
+    span.className = `badge ${variant}`.trim();
+    span.textContent = text;
+    return span;
+  }
+
+  function toast(msg, kind = "ok") {
+    const region = $("toast-region");
+    const box = document.createElement("div");
+    box.className = `toast is-${kind}`;
+    box.textContent = msg;
+    region.append(box);
+    setTimeout(() => box.remove(), 4200);
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      credentials: "same-origin",
+      headers: {
+        ...(opts.body && !(opts.body instanceof FormData) && typeof opts.body !== "string"
+          ? { "Content-Type": "application/json" }
+          : {}),
+        ...(opts.headers || {}),
+      },
+      ...opts,
+      body:
+        opts.body && typeof opts.body === "object" && !(opts.body instanceof FormData)
+          ? JSON.stringify(opts.body)
+          : opts.body,
+    });
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      throw new Error((data && data.error) || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  // Accessible form validation matching :user-invalid state
+  function setupFormAccessibility() {
+    const syncAria = (el) => {
+      if (!el.matches?.("input, select, textarea")) return;
+      const invalid = el.matches(":user-invalid");
+      el.setAttribute("aria-invalid", invalid ? "true" : "false");
+      const errId = el.dataset.error;
+      if (errId) {
+        if (invalid) el.setAttribute("aria-describedby", errId);
+        else el.removeAttribute("aria-describedby");
+      }
+    };
+    document.querySelectorAll("input, select, textarea").forEach(syncAria);
+    document.addEventListener("blur", (e) => syncAria(e.target), true);
+    document.addEventListener("input", (e) => syncAria(e.target), true);
+    document.addEventListener("invalid", (e) => syncAria(e.target), true);
+  }
+
+  function openDialog(id) {
+    const d = $(id);
+    if (d && !d.open) d.showModal();
+  }
+
+  function closeDialog(id) {
+    const d = $(id);
+    if (d && d.open) d.close();
+  }
+
+  document.querySelectorAll("dialog").forEach((d) => {
+    d.addEventListener("close", () => {
+      d.returnValue = "";
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    const closeId = e.target.closest("[data-close-dialog]")?.dataset.closeDialog;
+    if (closeId) closeDialog(closeId);
+    const gotoView = e.target.closest("[data-goto]")?.dataset.goto;
+    if (gotoView) switchView(gotoView);
+  });
+
+  function applyRoleVisibility() {
+    const me = state.me;
+    const isSessionAdmin = me && me.authenticated && (me.role === "admin" || me.role === "officer");
+    document.querySelectorAll(".admin-only, .writer-only").forEach((el) => {
+      el.hidden = !isSessionAdmin;
+    });
+  }
+
+  async function bootstrap() {
+    setupFormAccessibility();
+    initTheme();
+    try {
+      state.me = await api("/api/v1/auth/me");
+    } catch (err) {
+      toast(`Failed to connect: ${err.message}`, "error");
+      return;
+    }
+
+    const me = state.me;
+    if (me.setup_required) {
+      $("app-shell").hidden = true;
+      $("auth-screen").hidden = false;
+      $("setup-form").hidden = false;
+      $("login-form").hidden = true;
+      return;
+    }
+
+    if (!me.authenticated && !me.public_readonly) {
+      $("app-shell").hidden = true;
+      $("auth-screen").hidden = false;
+      $("setup-form").hidden = true;
+      $("login-form").hidden = false;
+      $("discord-login-btn").hidden = !me.discord_oauth_enabled;
+      return;
+    }
+
+    $("auth-screen").hidden = true;
+    $("app-shell").hidden = false;
+    $("sidebar-fc-name").textContent = me.fc_name || "CompanyLedger";
+    $("sidebar-world").textContent = me.world || "Self-Hosted Ledger";
+    $("current-user-label").textContent = me.authenticated ? (me.user || "Admin") : "Public Guest";
+    $("current-role-badge").textContent = me.authenticated ? me.role : "readonly";
+    $("auth-action-btn").textContent = me.authenticated ? "Sign Out" : "Sign In";
+
+    applyRoleVisibility();
+    await refreshAll();
+  }
+
+  async function refreshAll() {
+    try {
+      const [overview, txResp, memResp, auditResp, deltaResp, subResp] = await Promise.all([
+        api("/api/v1/overview"),
+        api("/api/v1/transactions?limit=500"),
+        api("/api/v1/members"),
+        api("/api/v1/audits?limit=50"),
+        api("/api/v1/chest/deltas?limit=50"),
+        api("/api/v1/submarines"),
+      ]);
+      state.overview = overview;
+      state.transactions = txResp.items || [];
+      state.members = memResp;
+      state.audits = auditResp.items || [];
+      state.deltas = deltaResp.items || [];
+      state.submarines = subResp;
+
+      if (state.me?.authenticated && (state.me.role === "admin" || state.me.role === "officer")) {
+        const [settings, keysResp, hooksResp] = await Promise.all([
+          api("/api/v1/settings"),
+          api("/api/v1/api-keys"),
+          api("/api/v1/webhooks"),
+        ]);
+        state.settings = settings;
+        state.apiKeys = keysResp.items || [];
+        state.webhooks = hooksResp.items || [];
+      }
+
+      renderAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function renderAll() {
+    renderDashboard();
+    renderLedger();
+    renderMembers();
+    renderAuditsAndDeltas();
+    renderSubmarines();
+    renderSettings();
+  }
+
+  function renderDashboard() {
+    const ov = state.overview;
+    if (!ov) return;
+    $("sidebar-fc-name").textContent = ov.fc_name || "CompanyLedger";
+    $("sidebar-world").textContent = ov.world || `${ov.total_records} records`;
+
+    const cards = [
+      { label: "Total Assets", value: fmtGil(ov.total_assets_gil), note: "Chest Balance + Active Loans" },
+      { label: "Net Chest Balance", value: fmtGil(ov.chest_balance_gil), note: ov.last_transaction_date ? `Last entry: ${ov.last_transaction_date}` : "No entries yet" },
+      { label: "Member Deposits", value: fmtGil(ov.member_deposits_gil), note: `${ov.contributing_members} contributing member(s)` },
+      { label: "Outstanding Loans", value: fmtGil(ov.outstanding_loans_gil), note: ov.active_loan_count === 0 ? "All loans clear" : `${ov.active_loan_count} active loan(s)` },
+    ];
+    const grid = $("kpi-grid");
+    grid.replaceChildren();
+    cards.forEach((c) => {
+      const card = document.createElement("div");
+      card.className = "kpi-card";
+      const lbl = document.createElement("div");
+      lbl.className = "kpi-label";
+      lbl.textContent = c.label;
+      const val = document.createElement("div");
+      val.className = "kpi-value";
+      val.textContent = c.value;
+      const note = document.createElement("div");
+      note.className = "kpi-note";
+      note.textContent = c.note;
+      card.append(lbl, val, note);
+      grid.append(card);
+    });
+
+    const recon = $("recon-strip");
+    recon.replaceChildren();
+    const parts = [
+      `Operating Income: ${fmtGil(ov.operating_income_gil)}`,
+      `Operating Expense: ${fmtGil(ov.operating_expense_gil)}`,
+      `Net Operating: ${fmtSignedGil(ov.net_operating_gil)}`,
+      `Housing + Sub Net: ${fmtGil(ov.housing_sub_net_gil)}`,
+    ];
+    parts.forEach((txt) => {
+      const span = document.createElement("span");
+      span.textContent = txt;
+      recon.append(span);
+    });
+    recon.append(badge(ov.reconciliation_ok ? "Reconciled" : "Mismatch", ov.reconciliation_ok ? "badge-ok" : "badge-bad"));
+
+    window.CompanyLedgerCharts.renderBalanceChart($("chart-balance"), ov.balance_history || []);
+    window.CompanyLedgerCharts.renderExpenseChart($("chart-expenses"), ov.expense_breakdown || []);
+
+    const auditBox = $("dashboard-audit-box");
+    auditBox.replaceChildren();
+    if (!ov.latest_audit) {
+      const p = document.createElement("p");
+      p.className = "muted text-sm";
+      p.textContent = "No Chest Audit recorded yet.";
+      auditBox.append(p);
+    } else {
+      const a = ov.latest_audit;
+      const row1 = document.createElement("div");
+      row1.className = "copy-row";
+      row1.append(
+        badge(a.status, a.variance_gil === 0 ? "badge-ok" : "badge-warn"),
+        document.createTextNode(` ${a.audit_date} by ${a.audited_by}`)
+      );
+      const p = document.createElement("p");
+      p.className = "mt-2 text-sm";
+      p.textContent = `Actual: ${fmtGil(a.actual_gil)} · Expected: ${fmtGil(a.expected_gil)} · Variance: ${fmtSignedGil(a.variance_gil)}`;
+      auditBox.append(row1, p);
+    }
+
+    const subBox = $("dashboard-subs-box");
+    subBox.replaceChildren();
+    const subData = state.submarines;
+    if (!subData) {
+      subBox.textContent = "No Workshop sync yet.";
+    } else {
+      const p1 = document.createElement("p");
+      p1.className = "text-sm";
+      p1.textContent = `Sub ROI: ${subData.roi.roi_percent.toFixed(1)}% · Net ${fmtSignedGil(subData.roi.net_profit_gil)} · ${subData.fleet.length}/4 active slot(s)`;
+      const p2 = document.createElement("p");
+      p2.className = "text-sm muted";
+      p2.textContent = subData.stock
+        ? `MRM: ${subData.stock.total_mrm} (${subData.stock.full_repairs_left} repairs) · Ceruleum: ${subData.stock.total_ceruleum} (${subData.stock.restock_status})`
+        : "Workshop consumables awaiting plugin sync.";
+      subBox.append(p1, p2);
+    }
+
+    const recentBody = $("dashboard-recent-body");
+    recentBody.replaceChildren();
+    state.transactions.slice(0, 10).forEach((tx) => {
+      const tr = document.createElement("tr");
+      tr.append(
+        td(tx.tx_date),
+        td(tx.kind),
+        td(tx.category),
+        td(tx.scope),
+        td(tx.member_name || "-"),
+        td(fmtSignedGil(tx.chest_flow_gil), `num ${tx.chest_flow_gil >= 0 ? "text-pos" : "text-neg"}`),
+        td(fmtGil(tx.chest_balance_gil), "num"),
+        td(tx.details || "-")
+      );
+      recentBody.append(tr);
+    });
+  }
+
+  function renderLedger() {
+    const q = ($("ledger-search").value || "").trim().toLowerCase();
+    const kind = $("ledger-kind-filter").value;
+    const scope = $("ledger-scope-filter").value;
+
+    const filtered = state.transactions.filter((tx) => {
+      if (kind && tx.kind !== kind) return false;
+      if (scope && tx.scope !== scope) return false;
+      if (q) {
+        const hay = `${tx.tx_date} ${tx.kind} ${tx.category} ${tx.member_name} ${tx.details}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const isAdmin = state.me?.authenticated && (state.me.role === "admin" || state.me.role === "officer");
+    const body = $("ledger-body");
+    body.replaceChildren();
+    filtered.forEach((tx) => {
+      const tr = document.createElement("tr");
+      tr.append(
+        td(tx.tx_date),
+        td(tx.kind),
+        td(tx.category),
+        td(tx.scope),
+        td(tx.member_name || "-"),
+        td(fmtGil(tx.amount_gil), "num"),
+        td(fmtSignedGil(tx.chest_flow_gil), `num ${tx.chest_flow_gil >= 0 ? "text-pos" : "text-neg"}`),
+        td(fmtGil(tx.chest_balance_gil), "num"),
+        td(tx.source),
+        td(tx.details || "-")
+      );
+      if (isAdmin) {
+        const act = document.createElement("td");
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn btn-danger btn-sm";
+        del.textContent = "Delete";
+        del.addEventListener("click", async () => {
+          try {
+            await api(`/api/v1/transactions/${tx.id}`, { method: "DELETE" });
+            toast("Transaction deleted");
+            await refreshAll();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+        act.append(del);
+        tr.append(act);
+      }
+      body.append(tr);
+    });
+    $("ledger-count").textContent = `Showing ${filtered.length} of ${state.transactions.length} transactions.`;
+  }
+
+  function renderMembers() {
+    const m = state.members;
+    if (!m) return;
+
+    const dl = $("member-suggestions");
+    dl.replaceChildren();
+    m.members.forEach((mem) => {
+      const opt = document.createElement("option");
+      opt.value = mem.name;
+      dl.append(opt);
+    });
+
+    const body = $("members-body");
+    body.replaceChildren();
+    m.members.forEach((mem) => {
+      const tr = document.createElement("tr");
+      const shareCell = document.createElement("td");
+      const wrap = document.createElement("div");
+      wrap.className = "share-bar-wrap";
+      const bar = document.createElement("div");
+      bar.className = "share-bar";
+      const fill = document.createElement("div");
+      fill.className = "share-bar-fill";
+      fill.style.width = `${Math.min(100, mem.share_percent)}%`;
+      bar.append(fill);
+      const lbl = document.createElement("span");
+      lbl.className = "text-sm";
+      lbl.textContent = `${mem.share_percent.toFixed(1)}%`;
+      wrap.append(bar, lbl);
+      shareCell.append(wrap);
+
+      const stCell = document.createElement("td");
+      stCell.append(badge(mem.status, mem.arrears_gil > 0 ? "badge-warn" : "badge-ok"));
+
+      tr.append(
+        td(mem.name),
+        td(fmtGil(mem.total_deposit_gil), "num"),
+        shareCell,
+        td(fmtGil(mem.borrowed_gil), "num"),
+        td(fmtGil(mem.repaid_gil), "num"),
+        td(fmtGil(mem.arrears_gil), "num"),
+        stCell
+      );
+      body.append(tr);
+    });
+
+    const loansBox = $("active-loans-box");
+    loansBox.replaceChildren();
+    if (!m.active_loans || m.active_loans.length === 0) {
+      loansBox.append(badge("All member loans clear", "badge-ok"));
+    } else {
+      const list = document.createElement("div");
+      list.className = "stack";
+      m.active_loans.forEach((l) => {
+        const item = document.createElement("div");
+        item.className = "sub-card";
+        const head = document.createElement("strong");
+        head.textContent = `${l.member} — Owed: ${fmtGil(l.total_owed_gil)}`;
+        const sub = document.createElement("span");
+        sub.className = "text-sm muted";
+        sub.textContent = `Principal ${fmtGil(l.principal_gil)} · Due ${l.due_date} · Overdue ${l.overdue_days}d`;
+        item.append(head, sub);
+        list.append(item);
+      });
+      loansBox.append(list);
+    }
+  }
+
+  function renderAuditsAndDeltas() {
+    const abody = $("audits-body");
+    abody.replaceChildren();
+    state.audits.forEach((a) => {
+      const tr = document.createElement("tr");
+      const stCell = document.createElement("td");
+      stCell.append(badge(a.status, a.variance_gil === 0 ? "badge-ok" : "badge-warn"));
+      tr.append(
+        td(a.audit_date),
+        td(a.audited_by),
+        td(fmtGil(a.actual_gil), "num"),
+        td(fmtGil(a.expected_gil), "num"),
+        td(fmtSignedGil(a.variance_gil), `num ${a.variance_gil === 0 ? "text-pos" : "text-neg"}`),
+        stCell,
+        td(a.notes || "-")
+      );
+      abody.append(tr);
+    });
+
+    const isWriter = state.me?.authenticated && (state.me.role === "admin" || state.me.role === "officer");
+    const dbody = $("deltas-body");
+    dbody.replaceChildren();
+    state.deltas.forEach((d) => {
+      const tr = document.createElement("tr");
+      const actCell = document.createElement("td");
+      if (d.linked_transaction_id) {
+        actCell.append(badge(`Linked #${d.linked_transaction_id}`, "badge-info"));
+      } else if (isWriter) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-secondary btn-sm";
+        btn.textContent = "Log Transaction";
+        btn.addEventListener("click", () => openTxFromDelta(d));
+        actCell.append(btn);
+      } else {
+        actCell.textContent = "Unlinked";
+      }
+      tr.append(
+        td(d.observed_at.replace("T", " ").slice(0, 16)),
+        td(fmtSignedGil(d.delta_gil), `num ${d.delta_gil >= 0 ? "text-pos" : "text-neg"}`),
+        td(fmtGil(d.new_gil), "num"),
+        td(d.observed_by || "-"),
+        actCell
+      );
+      dbody.append(tr);
+    });
+  }
+
+  function formatCountdown(returnUnix) {
+    if (!returnUnix) return { ready: false, text: "Idle" };
+    const diff = returnUnix - Math.floor(Date.now() / 1000);
+    if (diff <= 0) return { ready: true, text: "Ready!" };
+    const days = Math.floor(diff / 86400);
+    const hrs = Math.floor((diff % 86400) / 3600);
+    const mins = Math.ceil((diff % 3600) / 60);
+    if (days >= 1) return { ready: false, text: `${days}d ${String(hrs).padStart(2, "0")}h` };
+    if (hrs >= 1) return { ready: false, text: `${hrs}h ${String(mins).padStart(2, "0")}m` };
+    return { ready: false, text: `${Math.max(1, mins)}m` };
+  }
+
+  function renderSubmarines() {
+    const s = state.submarines;
+    if (!s) return;
+
+    const roiGrid = $("subs-roi-grid");
+    roiGrid.replaceChildren();
+    [
+      { label: "Total CAPEX & Upkeep", value: fmtGil(s.roi.capex_gil), note: `${s.roi.expense_entries} expense entry(s)` },
+      { label: "Total Revenue", value: fmtGil(s.roi.revenue_gil), note: `${s.roi.income_entries} income entry(s)` },
+      { label: "Submarine Net", value: fmtSignedGil(s.roi.net_profit_gil), note: s.roi.net_profit_gil >= 0 ? "Break-even reached" : "Capital recovery in progress" },
+      { label: "Cost Recovery / ROI", value: `${s.roi.roi_percent.toFixed(1)}%`, note: "Income / CAPEX" },
+    ].forEach((c) => {
+      const card = document.createElement("div");
+      card.className = "kpi-card";
+      const lbl = document.createElement("div");
+      lbl.className = "kpi-label";
+      lbl.textContent = c.label;
+      const val = document.createElement("div");
+      val.className = "kpi-value";
+      val.textContent = c.value;
+      const note = document.createElement("div");
+      note.className = "kpi-note";
+      note.textContent = c.note;
+      card.append(lbl, val, note);
+      roiGrid.append(card);
+    });
+
+    const pill = $("subs-stock-pill");
+    if (s.stock) {
+      pill.textContent = `MRM: ${s.stock.total_mrm} (${s.stock.full_repairs_left} repairs) · Ceruleum: ${s.stock.total_ceruleum} · ${s.stock.restock_status}`;
+      pill.className = `badge ${s.stock.total_mrm < 200 ? "badge-warn" : "badge-ok"}`;
+    } else {
+      pill.textContent = "Awaiting Workshop plugin sync";
+      pill.className = "badge";
+    }
+
+    const fleetGrid = $("subs-fleet-grid");
+    fleetGrid.replaceChildren();
+    if (!s.fleet || s.fleet.length === 0) {
+      const p = document.createElement("p");
+      p.className = "muted text-sm";
+      p.textContent = "No submarines synced yet. Enter your Company Workshop with the CompanyLedger plugin running.";
+      fleetGrid.append(p);
+    } else {
+      s.fleet.forEach((sub) => {
+        const card = document.createElement("div");
+        card.className = "sub-card";
+        const top = document.createElement("div");
+        top.className = "copy-row";
+        const title = document.createElement("strong");
+        title.textContent = `Sub ${sub.slot_index}: ${sub.name} (R${sub.rank})`;
+        const status = formatCountdown(sub.return_time_unix);
+        const stBadge = badge(status.text, status.ready ? "badge-ok" : "badge-info");
+        stBadge.dataset.returnUnix = String(sub.return_time_unix || 0);
+        top.append(title, stBadge);
+
+        const meta = document.createElement("div");
+        meta.className = "text-sm muted";
+        meta.textContent = `Build: ${sub.build_code} · Route: ${sub.route_code}`;
+        const sal = document.createElement("div");
+        sal.className = "text-sm";
+        sal.textContent = `Last Salvage: ${fmtGil(sub.salvaged_accessories_gil)} (Total Vendor: ${fmtGil(sub.total_vendor_gil)})`;
+        card.append(top, meta, sal);
+        fleetGrid.append(card);
+      });
+    }
+
+    const vbody = $("voyages-body");
+    vbody.replaceChildren();
+    (s.recent_voyages || []).forEach((v) => {
+      const lootSummary = (v.loot || []).map((l) => `${l.quantity}x ${l.name}`).join(", ") || "-";
+      const tr = document.createElement("tr");
+      tr.append(
+        td(v.completed_at.replace("T", " ").slice(0, 16)),
+        td(v.submarine_name),
+        td(v.route_code),
+        td(fmtGil(v.salvaged_accessories_gil), "num"),
+        td(fmtGil(v.total_vendor_gil), "num"),
+        td(lootSummary)
+      );
+      vbody.append(tr);
+    });
+  }
+
+  function renderSettings() {
+    if (!state.settings) return;
+    $("set-fc-name").value = state.settings.fc_name || "";
+    $("set-world").value = state.settings.world || "";
+    $("set-loan-bps").value = String(state.settings.default_loan_daily_bps ?? 1000);
+    $("set-public-readonly").checked = Boolean(state.settings.public_readonly);
+
+    const kbody = $("apikeys-body");
+    kbody.replaceChildren();
+    state.apiKeys.forEach((k) => {
+      const tr = document.createElement("tr");
+      const st = badge(k.revoked_at ? "Revoked" : "Active", k.revoked_at ? "badge-bad" : "badge-ok");
+      const act = document.createElement("td");
+      if (!k.revoked_at) {
+        const rev = document.createElement("button");
+        rev.type = "button";
+        rev.className = "btn btn-danger btn-sm";
+        rev.textContent = "Revoke";
+        rev.addEventListener("click", async () => {
+          try {
+            await api(`/api/v1/api-keys/${k.id}`, { method: "DELETE" });
+            toast("API key revoked");
+            await refreshAll();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+        act.append(rev);
+      }
+      tr.append(
+        td(k.label),
+        td(k.scope),
+        td(k.key_prefix),
+        td(k.last_used_at ? k.last_used_at.slice(0, 16).replace("T", " ") : "Never"),
+        st,
+        act
+      );
+      kbody.append(tr);
+    });
+
+    const wbody = $("webhooks-body");
+    wbody.replaceChildren();
+    state.webhooks.forEach((w) => {
+      const tr = document.createElement("tr");
+      const triggers = [
+        w.notify_on_audit && "Audit",
+        w.notify_on_tx && "Tx",
+        w.notify_on_delta && `Delta>=${w.min_delta_gil}`,
+      ].filter(Boolean).join(", ") || "None";
+      const act = document.createElement("td");
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-danger btn-sm";
+      del.textContent = "Remove";
+      del.addEventListener("click", async () => {
+        try {
+          await api(`/api/v1/webhooks/${w.id}`, { method: "DELETE" });
+          toast("Webhook removed");
+          await refreshAll();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      act.append(del);
+      tr.append(td(w.name), td(w.masked_url), td(triggers), act);
+      wbody.append(tr);
+    });
+  }
+
+  function switchView(name) {
+    state.view = name;
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.view === name);
+    });
+    document.querySelectorAll(".view-section").forEach((sec) => {
+      sec.hidden = sec.id !== `view-${name}`;
+    });
+    const titles = {
+      dashboard: ["Dashboard", "Free Company treasury & workshop overview"],
+      ledger: ["Ledger", "Unified chronological transactions and CSV tools"],
+      members: ["Members & Loans", "Deposit shares and compound overdue loan tracking"],
+      audits: ["Audits & Deltas", "Append-only chest verifications and plugin Gil deltas"],
+      submarines: ["Submarines", "4-slot fleet status, MRM stock, and voyage loot history"],
+      settings: ["Settings", "FC configuration, scoped API keys, and Discord webhooks"],
+    };
+    const [t, sub] = titles[name] || ["CompanyLedger", ""];
+    $("page-title").textContent = t;
+    $("page-subtitle").textContent = sub;
+  }
+
+  function syncTxDialogFields() {
+    const kind = $("tx-kind").value;
+    const needsMember = kind === "deposit" || kind === "loan" || kind === "repayment";
+    $("tx-member-field").hidden = !needsMember;
+    $("tx-category-field").hidden = kind !== "income" && kind !== "expense";
+    $("tx-nointerest-field").hidden = kind !== "loan";
+  }
+
+  function openTxFromDelta(delta) {
+    $("tx-delta-id").value = String(delta.id);
+    $("tx-kind").value = delta.delta_gil >= 0 ? "income" : "expense";
+    syncTxDialogFields();
+    $("tx-category").value = delta.delta_gil >= 0 ? "Market Board / Crafting" : "Consumables Buying";
+    $("tx-date").value = (delta.observed_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+    $("tx-amount").value = String(Math.abs(delta.delta_gil));
+    $("tx-details").value = `Observed chest delta (${fmtSignedGil(delta.delta_gil)})`;
+    openDialog("tx-dialog");
+  }
+
+  function initTheme() {
+    const saved = localStorage.getItem("cl_theme");
+    if (saved === "light" || saved === "dark") {
+      document.documentElement.dataset.theme = saved;
+    }
+    $("theme-toggle").addEventListener("click", () => {
+      const cur = document.documentElement.dataset.theme || "dark";
+      const next = cur === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem("cl_theme", next);
+    });
+  }
+
+  // Event bindings
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  $("btn-refresh").addEventListener("click", refreshAll);
+
+  $("auth-action-btn").addEventListener("click", async () => {
+    if (state.me?.authenticated) {
+      await api("/api/v1/auth/logout", { method: "POST" });
+      await bootstrap();
+    } else {
+      $("app-shell").hidden = true;
+      $("auth-screen").hidden = false;
+      $("login-form").hidden = false;
+      $("discord-login-btn").hidden = !state.me?.discord_oauth_enabled;
+    }
+  });
+
+  $("setup-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("setup-error").hidden = true;
+    try {
+      await api("/api/v1/auth/setup", {
+        method: "POST",
+        body: {
+          fc_name: $("setup-fc-name").value,
+          world: $("setup-world").value,
+          password: $("setup-password").value,
+        },
+      });
+      toast("Server initialized");
+      await bootstrap();
+    } catch (err) {
+      $("setup-error").textContent = err.message;
+      $("setup-error").hidden = false;
+    }
+  });
+
+  $("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("login-error").hidden = true;
+    try {
+      await api("/api/v1/auth/login", {
+        method: "POST",
+        body: { password: $("login-password").value },
+      });
+      $("login-password").value = "";
+      await bootstrap();
+    } catch (err) {
+      $("login-error").textContent = err.message;
+      $("login-error").hidden = false;
+    }
+  });
+
+  $("btn-quick-tx").addEventListener("click", () => {
+    $("tx-delta-id").value = "";
+    $("tx-form").reset();
+    $("tx-date").value = new Date().toISOString().slice(0, 10);
+    syncTxDialogFields();
+    openDialog("tx-dialog");
+  });
+
+  $("tx-kind").addEventListener("change", syncTxDialogFields);
+
+  $("tx-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("tx-form-error").hidden = true;
+    const deltaID = parseInt($("tx-delta-id").value, 10);
+    try {
+      await api("/api/v1/transactions", {
+        method: "POST",
+        body: {
+          kind: $("tx-kind").value,
+          scope: $("tx-scope").value,
+          member_name: $("tx-member").value,
+          category: $("tx-category").value,
+          tx_date: $("tx-date").value,
+          amount_gil: parseInt($("tx-amount").value, 10),
+          no_interest_days: parseInt($("tx-nointerest").value || "0", 10),
+          details: $("tx-details").value,
+          delta_id: Number.isFinite(deltaID) && deltaID > 0 ? deltaID : null,
+        },
+      });
+      closeDialog("tx-dialog");
+      toast("Transaction saved");
+      await refreshAll();
+    } catch (err) {
+      $("tx-form-error").textContent = err.message;
+      $("tx-form-error").hidden = false;
+    }
+  });
+
+  const openAuditModal = () => {
+    $("audit-form").reset();
+    $("audit-date").value = new Date().toISOString().slice(0, 10);
+    $("audit-by").value = state.me?.user || "Admin";
+    openDialog("audit-dialog");
+  };
+  $("btn-quick-audit").addEventListener("click", openAuditModal);
+  $("btn-audits-new").addEventListener("click", openAuditModal);
+
+  $("audit-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("audit-form-error").hidden = true;
+    try {
+      const saved = await api("/api/v1/audits", {
+        method: "POST",
+        body: {
+          actual_gil: parseInt($("audit-actual").value, 10),
+          audited_by: $("audit-by").value,
+          audit_date: $("audit-date").value,
+          notes: $("audit-notes").value,
+        },
+      });
+      closeDialog("audit-dialog");
+      toast(`Audit saved (${saved.status}, variance ${fmtSignedGil(saved.variance_gil)})`);
+      await refreshAll();
+    } catch (err) {
+      $("audit-form-error").textContent = err.message;
+      $("audit-form-error").hidden = false;
+    }
+  });
+
+  $("btn-add-member").addEventListener("click", () => {
+    $("member-form").reset();
+    openDialog("member-dialog");
+  });
+
+  $("member-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("member-form-error").hidden = true;
+    try {
+      await api("/api/v1/members", {
+        method: "POST",
+        body: {
+          character_name: $("mem-name").value,
+          discord_user_id: $("mem-discord").value,
+          role: $("mem-role").value,
+          is_active: true,
+        },
+      });
+      closeDialog("member-dialog");
+      toast("Member saved");
+      await refreshAll();
+    } catch (err) {
+      $("member-form-error").textContent = err.message;
+      $("member-form-error").hidden = false;
+    }
+  });
+
+  $("btn-import-csv").addEventListener("click", () => {
+    $("import-form").reset();
+    openDialog("import-dialog");
+  });
+
+  $("import-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (file) $("import-text").value = await file.text();
+  });
+
+  $("import-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("import-form-error").hidden = true;
+    const csv = $("import-text").value;
+    if (!csv.trim()) {
+      $("import-form-error").textContent = "Select a CSV file or paste CSV contents.";
+      $("import-form-error").hidden = false;
+      return;
+    }
+    try {
+      const res = await api("/api/v1/import/csv", {
+        method: "POST",
+        body: { csv },
+      });
+      closeDialog("import-dialog");
+      toast(`Imported ${res.imported} row(s), skipped ${res.skipped}`);
+      await refreshAll();
+    } catch (err) {
+      $("import-form-error").textContent = err.message;
+      $("import-form-error").hidden = false;
+    }
+  });
+
+  $("ledger-search").addEventListener("input", renderLedger);
+  $("ledger-kind-filter").addEventListener("change", renderLedger);
+  $("ledger-scope-filter").addEventListener("change", renderLedger);
+
+  $("settings-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    try {
+      await api("/api/v1/settings", {
+        method: "PUT",
+        body: {
+          fc_name: $("set-fc-name").value,
+          world: $("set-world").value,
+          default_loan_daily_bps: parseInt($("set-loan-bps").value, 10),
+          public_readonly: $("set-public-readonly").checked,
+        },
+      });
+      toast("Settings updated");
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("apikey-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    try {
+      const res = await api("/api/v1/api-keys", {
+        method: "POST",
+        body: { label: $("apikey-label").value, scope: $("apikey-scope").value },
+      });
+      $("apikey-label").value = "";
+      $("new-apikey-value").textContent = res.plaintext_key;
+      $("new-apikey-banner").hidden = false;
+      toast("API key created");
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("btn-copy-apikey").addEventListener("click", async () => {
+    const val = $("new-apikey-value").textContent || "";
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(val);
+        toast("Copied API key");
+        return;
+      }
+    } catch {
+      // Fall through to execCommand fallback on plain HTTP origins.
+    }
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } finally {
+      ta.remove();
+    }
+    toast(ok ? "Copied API key" : "Copy failed; select the key manually", ok ? "ok" : "error");
+  });
+
+  $("webhook-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    try {
+      await api("/api/v1/webhooks", {
+        method: "POST",
+        body: {
+          name: $("wh-name").value,
+          url: $("wh-url").value,
+          notify_on_audit: $("wh-audit").checked,
+          notify_on_tx: $("wh-tx").checked,
+          notify_on_delta: $("wh-delta").checked,
+          min_delta_gil: parseInt($("wh-mindelta").value || "100000", 10),
+        },
+      });
+      $("wh-name").value = "";
+      $("wh-url").value = "";
+      toast("Webhook added");
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // Live countdown ticker for submarine return timers
+  setInterval(() => {
+    document.querySelectorAll("[data-return-unix]").forEach((el) => {
+      const unix = parseInt(el.dataset.returnUnix || "0", 10);
+      if (!unix) return;
+      const st = formatCountdown(unix);
+      el.textContent = st.text;
+      el.className = `badge ${st.ready ? "badge-ok" : "badge-info"}`;
+    });
+  }, 5000);
+
+  bootstrap();
+})();

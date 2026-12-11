@@ -1,6 +1,7 @@
 ## Environment & Secrets
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 
@@ -13,6 +14,8 @@
 data/
 
 ## Build & Test Outputs
+.cache/
+test-output.txt
 bin/
 obj/
 dist/

@@ -3,7 +3,7 @@
 [![CI](https://github.com/raydenhui/CompanyLedger-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/raydenhui/CompanyLedger-Server/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-An open-source, lightweight self-hosted web application and REST API for **Final Fantasy XIV Free Company** resource and finance management.
+An open-source, ultra-lightweight self-hosted web app and REST API for **Final Fantasy XIV Free Company** resource and finance management — built in **Go + embedded SQLite (WAL) + embedded static Web UI (`embed.FS`)**.
 
 ## Ecosystem Usage Modes
 
@@ -12,20 +12,44 @@ Players and Free Companies can choose the setup that fits their needs:
 | Mode | Components Needed | Where Data Lives | Best For |
 | --- | --- | --- | --- |
 | **1. Shared Self-Hosted Mode** | `CompanyLedger-Server` + [CompanyLedger](https://github.com/raydenhui/CompanyLedger) plugin (+ optional [nedyaR-cogs/fcfinance](https://github.com/raydenhui/nedyaR-cogs) Discord cog) | Embedded SQLite (WAL) on your server | Free Companies wanting a shared web dashboard, member self-service, audit history, and optional Discord integration |
-| **2. Standalone PC-Local Mode** | [CompanyLedger](https://github.com/raydenhui/CompanyLedger) plugin only | Local file storage on the player's PC | Individual players or workshop managers who want zero server hosting |
+| **2. Standalone PC-Local Mode** | [CompanyLedger](https://github.com/raydenhui/CompanyLedger) plugin only | Local JSON history on the player's PC | Individual players or workshop managers who want zero server hosting |
 
-> **Temporary Backend Notice:** While `CompanyLedger-Server` and standalone local history storage are being built in Phase 2, `CompanyLedger` and `nedyaR-cogs/fcfinance` continue to work against Google Sheets / Google Forms as a temporary solution.
+## Features
 
-## Design Goals
+- **Single lightweight binary / container:** No external PostgreSQL, Redis, or Node build chain required (`mem_limit: 64m` in `docker-compose.yml`).
+- **Full Web UI embedded directly in the binary:**
+  - Dashboard with live KPIs, treasury reconciliation, Chest Balance trend chart, and Operating Expense breakdown chart.
+  - Unified Ledger with search, filters, `FormRecord(Current)` Google Sheet CSV importer, and UTF-8 CSV export.
+  - Member contribution leaderboard & active compound-interest overdue loans.
+  - Append-only Chest Audit history and 1-click plugin Gil delta conversion.
+  - 4-slot Submersible Fleet tracker with live return countdowns, MRM / Ceruleum stock alerts, and deduplicated voyage loot history.
+  - Scoped Bearer API key manager (`plugin_sync`, `discord_bot`, `readonly`) and Discord webhook notifications.
+- **Flexible authentication:** First-run local admin password setup plus optional Discord OAuth2 login.
 
-- **Lightweight & low memory:** Single container, single process, and embedded SQLite (`WAL` mode) with zero required external database or cache daemons.
-- **Full historical tracking:** Keeps every Chest Audit, Gil Delta, and Submersible Voyage loot drop instead of overwriting spreadsheet cells.
-- **Shared `/api/v1/` contract:** One REST API powers the embedded Web UI, the `CompanyLedger` Dalamud plugin, and the optional `fcfinance` Discord cog.
-- **Spreadsheet import & CSV export:** Includes a clean migration path from Google Sheets (`FormRecord(Current)`) and standard CSV exports so FCs keep full ownership of their data.
+## Quick Start (Docker Compose)
+
+```sh
+git clone https://github.com/raydenhui/CompanyLedger-Server.git
+cd CompanyLedger-Server
+cp .env.example .env
+docker compose up -d --build
+```
+
+Open `http://localhost:8080`, complete the first-run Free Company setup, and create a `plugin_sync` API key under **Settings** for your [CompanyLedger](https://github.com/raydenhui/CompanyLedger) Dalamud plugin (and an optional `discord_bot` key for `nedyaR-cogs/fcfinance`).
+
+## Development & Testing
+
+```sh
+# Run Go vet and unit/integration tests (uses local Go 1.24+ or golang:1.24-alpine Docker)
+./scripts/test.sh
+
+# Build container and verify health, embedded UI assets, and live idle RSS memory
+./scripts/smoke-docker.sh
+```
 
 ## Documentation
 
-- [Architecture & Stack Evaluation](docs/architecture.md)
+- [Architecture & Schema](docs/architecture.md)
 - [Shared `/api/v1/` API Contract](docs/api-contract.md)
 - [Testing Workflow](docs/testing.md)
 - [Agent & Contributor Guide](AGENTS.md)
