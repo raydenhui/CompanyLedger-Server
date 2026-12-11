@@ -1,4 +1,17 @@
 (() => {
+  const i18n = window.CompanyLedgerI18n;
+  const {
+    t,
+    fmtGil,
+    fmtSignedGil,
+    tKind,
+    tScope,
+    tCategory,
+    tRole,
+    tStatus,
+    tSource,
+  } = i18n;
+
   const state = {
     me: null,
     view: "dashboard",
@@ -14,15 +27,6 @@
   };
 
   const $ = (id) => document.getElementById(id);
-
-  function fmtGil(v) {
-    return `${Number(v || 0).toLocaleString()} Gil`;
-  }
-
-  function fmtSignedGil(v) {
-    const n = Number(v || 0);
-    return `${n >= 0 ? "+" : ""}${n.toLocaleString()} Gil`;
-  }
 
   function td(text, cls = "") {
     const cell = document.createElement("td");
@@ -124,13 +128,37 @@
     });
   }
 
+  function updateShellChrome() {
+    const me = state.me;
+    if (!me) {
+      document.title = t("meta.authTitle", { subtitle: t("auth.subtitle") });
+      return;
+    }
+    if (!$("auth-screen").hidden) {
+      document.title = t("meta.authTitle", { subtitle: t("auth.subtitle") });
+      return;
+    }
+    $("sidebar-fc-name").textContent = me.fc_name || "CompanyLedger";
+    $("sidebar-world").textContent = me.world || t("common.selfHostedLedger");
+    $("current-user-label").textContent = me.authenticated
+      ? (me.user || t("common.adminDefault"))
+      : t("common.guest");
+    $("current-role-badge").textContent = me.authenticated
+      ? tRole(me.role)
+      : tRole("readonly");
+    $("auth-action-btn").textContent = me.authenticated ? t("auth.signOut") : t("auth.signIn");
+    switchView(state.view);
+  }
+
   async function bootstrap() {
+    i18n.init();
     setupFormAccessibility();
     initTheme();
+    document.title = t("meta.authTitle", { subtitle: t("auth.subtitle") });
     try {
       state.me = await api("/api/v1/auth/me");
     } catch (err) {
-      toast(`Failed to connect: ${err.message}`, "error");
+      toast(t("toast.connectError", { err: err.message }), "error");
       return;
     }
 
@@ -140,6 +168,7 @@
       $("auth-screen").hidden = false;
       $("setup-form").hidden = false;
       $("login-form").hidden = true;
+      updateShellChrome();
       return;
     }
 
@@ -149,16 +178,13 @@
       $("setup-form").hidden = true;
       $("login-form").hidden = false;
       $("discord-login-btn").hidden = !me.discord_oauth_enabled;
+      updateShellChrome();
       return;
     }
 
     $("auth-screen").hidden = true;
     $("app-shell").hidden = false;
-    $("sidebar-fc-name").textContent = me.fc_name || "CompanyLedger";
-    $("sidebar-world").textContent = me.world || "Self-Hosted Ledger";
-    $("current-user-label").textContent = me.authenticated ? (me.user || "Admin") : "Public Guest";
-    $("current-role-badge").textContent = me.authenticated ? me.role : "readonly";
-    $("auth-action-btn").textContent = me.authenticated ? "Sign Out" : "Sign In";
+    updateShellChrome();
 
     applyRoleVisibility();
     await refreshAll();
@@ -211,13 +237,25 @@
     const ov = state.overview;
     if (!ov) return;
     $("sidebar-fc-name").textContent = ov.fc_name || "CompanyLedger";
-    $("sidebar-world").textContent = ov.world || `${ov.total_records} records`;
+    $("sidebar-world").textContent = ov.world || t("common.recordsCount", { count: ov.total_records });
 
     const cards = [
-      { label: "Total Assets", value: fmtGil(ov.total_assets_gil), note: "Chest Balance + Active Loans" },
-      { label: "Net Chest Balance", value: fmtGil(ov.chest_balance_gil), note: ov.last_transaction_date ? `Last entry: ${ov.last_transaction_date}` : "No entries yet" },
-      { label: "Member Deposits", value: fmtGil(ov.member_deposits_gil), note: `${ov.contributing_members} contributing member(s)` },
-      { label: "Outstanding Loans", value: fmtGil(ov.outstanding_loans_gil), note: ov.active_loan_count === 0 ? "All loans clear" : `${ov.active_loan_count} active loan(s)` },
+      { label: t("dash.kpi.totalAssets"), value: fmtGil(ov.total_assets_gil), note: t("dash.kpi.totalAssetsNote") },
+      {
+        label: t("dash.kpi.chestBalance"),
+        value: fmtGil(ov.chest_balance_gil),
+        note: ov.last_transaction_date ? t("dash.kpi.lastEntry", { date: ov.last_transaction_date }) : t("dash.kpi.noEntries"),
+      },
+      {
+        label: t("dash.kpi.memberDeposits"),
+        value: fmtGil(ov.member_deposits_gil),
+        note: t("dash.kpi.contributingMembers", { count: ov.contributing_members }),
+      },
+      {
+        label: t("dash.kpi.outstandingLoans"),
+        value: fmtGil(ov.outstanding_loans_gil),
+        note: ov.active_loan_count === 0 ? t("dash.kpi.allLoansClear") : t("dash.kpi.activeLoansCount", { count: ov.active_loan_count }),
+      },
     ];
     const grid = $("kpi-grid");
     grid.replaceChildren();
@@ -240,17 +278,17 @@
     const recon = $("recon-strip");
     recon.replaceChildren();
     const parts = [
-      `Operating Income: ${fmtGil(ov.operating_income_gil)}`,
-      `Operating Expense: ${fmtGil(ov.operating_expense_gil)}`,
-      `Net Operating: ${fmtSignedGil(ov.net_operating_gil)}`,
-      `Housing + Sub Net: ${fmtGil(ov.housing_sub_net_gil)}`,
+      t("dash.recon.opIncome", { val: fmtGil(ov.operating_income_gil) }),
+      t("dash.recon.opExpense", { val: fmtGil(ov.operating_expense_gil) }),
+      t("dash.recon.netOp", { val: fmtSignedGil(ov.net_operating_gil) }),
+      t("dash.recon.housingSub", { val: fmtGil(ov.housing_sub_net_gil) }),
     ];
     parts.forEach((txt) => {
       const span = document.createElement("span");
       span.textContent = txt;
       recon.append(span);
     });
-    recon.append(badge(ov.reconciliation_ok ? "Reconciled" : "Mismatch", ov.reconciliation_ok ? "badge-ok" : "badge-bad"));
+    recon.append(badge(t(ov.reconciliation_ok ? "dash.recon.ok" : "dash.recon.mismatch"), ov.reconciliation_ok ? "badge-ok" : "badge-bad"));
 
     window.CompanyLedgerCharts.renderBalanceChart($("chart-balance"), ov.balance_history || []);
     window.CompanyLedgerCharts.renderExpenseChart($("chart-expenses"), ov.expense_breakdown || []);
@@ -260,19 +298,23 @@
     if (!ov.latest_audit) {
       const p = document.createElement("p");
       p.className = "muted text-sm";
-      p.textContent = "No Chest Audit recorded yet.";
+      p.textContent = t("dash.audit.empty");
       auditBox.append(p);
     } else {
       const a = ov.latest_audit;
       const row1 = document.createElement("div");
       row1.className = "copy-row";
       row1.append(
-        badge(a.status, a.variance_gil === 0 ? "badge-ok" : "badge-warn"),
-        document.createTextNode(` ${a.audit_date} by ${a.audited_by}`)
+        badge(tStatus(a.status), a.variance_gil === 0 ? "badge-ok" : "badge-warn"),
+        document.createTextNode(` ${t("dash.audit.by", { date: a.audit_date, actor: a.audited_by })}`)
       );
       const p = document.createElement("p");
       p.className = "mt-2 text-sm";
-      p.textContent = `Actual: ${fmtGil(a.actual_gil)} · Expected: ${fmtGil(a.expected_gil)} · Variance: ${fmtSignedGil(a.variance_gil)}`;
+      p.textContent = t("dash.audit.line", {
+        actual: fmtGil(a.actual_gil),
+        expected: fmtGil(a.expected_gil),
+        variance: fmtSignedGil(a.variance_gil),
+      });
       auditBox.append(row1, p);
     }
 
@@ -280,16 +322,25 @@
     subBox.replaceChildren();
     const subData = state.submarines;
     if (!subData) {
-      subBox.textContent = "No Workshop sync yet.";
+      subBox.textContent = t("dash.subs.empty");
     } else {
       const p1 = document.createElement("p");
       p1.className = "text-sm";
-      p1.textContent = `Sub ROI: ${subData.roi.roi_percent.toFixed(1)}% · Net ${fmtSignedGil(subData.roi.net_profit_gil)} · ${subData.fleet.length}/4 active slot(s)`;
+      p1.textContent = t("dash.subs.line", {
+        pct: subData.roi.roi_percent.toFixed(1),
+        net: fmtSignedGil(subData.roi.net_profit_gil),
+        count: subData.fleet.length,
+      });
       const p2 = document.createElement("p");
       p2.className = "text-sm muted";
       p2.textContent = subData.stock
-        ? `MRM: ${subData.stock.total_mrm} (${subData.stock.full_repairs_left} repairs) · Ceruleum: ${subData.stock.total_ceruleum} (${subData.stock.restock_status})`
-        : "Workshop consumables awaiting plugin sync.";
+        ? t("dash.subs.stockLine", {
+          mrm: subData.stock.total_mrm,
+          repairs: subData.stock.full_repairs_left,
+          cer: subData.stock.total_ceruleum,
+          status: tStatus(subData.stock.restock_status),
+        })
+        : t("dash.subs.stockAwait");
       subBox.append(p1, p2);
     }
 
@@ -299,9 +350,9 @@
       const tr = document.createElement("tr");
       tr.append(
         td(tx.tx_date),
-        td(tx.kind),
-        td(tx.category),
-        td(tx.scope),
+        td(tKind(tx.kind)),
+        td(tCategory(tx.category)),
+        td(tScope(tx.scope)),
         td(tx.member_name || "-"),
         td(fmtSignedGil(tx.chest_flow_gil), `num ${tx.chest_flow_gil >= 0 ? "text-pos" : "text-neg"}`),
         td(fmtGil(tx.chest_balance_gil), "num"),
@@ -320,7 +371,7 @@
       if (kind && tx.kind !== kind) return false;
       if (scope && tx.scope !== scope) return false;
       if (q) {
-        const hay = `${tx.tx_date} ${tx.kind} ${tx.category} ${tx.member_name} ${tx.details}`.toLowerCase();
+        const hay = `${tx.tx_date} ${tx.kind} ${tKind(tx.kind)} ${tx.category} ${tCategory(tx.category)} ${tx.scope} ${tScope(tx.scope)} ${tx.member_name} ${tx.details}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -333,14 +384,14 @@
       const tr = document.createElement("tr");
       tr.append(
         td(tx.tx_date),
-        td(tx.kind),
-        td(tx.category),
-        td(tx.scope),
+        td(tKind(tx.kind)),
+        td(tCategory(tx.category)),
+        td(tScope(tx.scope)),
         td(tx.member_name || "-"),
         td(fmtGil(tx.amount_gil), "num"),
         td(fmtSignedGil(tx.chest_flow_gil), `num ${tx.chest_flow_gil >= 0 ? "text-pos" : "text-neg"}`),
         td(fmtGil(tx.chest_balance_gil), "num"),
-        td(tx.source),
+        td(tSource(tx.source)),
         td(tx.details || "-")
       );
       if (isAdmin) {
@@ -348,11 +399,11 @@
         const del = document.createElement("button");
         del.type = "button";
         del.className = "btn btn-danger btn-sm";
-        del.textContent = "Delete";
+        del.textContent = t("common.delete");
         del.addEventListener("click", async () => {
           try {
             await api(`/api/v1/transactions/${tx.id}`, { method: "DELETE" });
-            toast("Transaction deleted");
+            toast(t("toast.txDeleted"));
             await refreshAll();
           } catch (err) {
             toast(err.message, "error");
@@ -363,7 +414,10 @@
       }
       body.append(tr);
     });
-    $("ledger-count").textContent = `Showing ${filtered.length} of ${state.transactions.length} transactions.`;
+    $("ledger-count").textContent = t("ledger.countSummary", {
+      shown: filtered.length,
+      total: state.transactions.length,
+    });
   }
 
   function renderMembers() {
@@ -398,7 +452,7 @@
       shareCell.append(wrap);
 
       const stCell = document.createElement("td");
-      stCell.append(badge(mem.status, mem.arrears_gil > 0 ? "badge-warn" : "badge-ok"));
+      stCell.append(badge(tStatus(mem.status), mem.arrears_gil > 0 ? "badge-warn" : "badge-ok"));
 
       tr.append(
         td(mem.name),
@@ -415,7 +469,7 @@
     const loansBox = $("active-loans-box");
     loansBox.replaceChildren();
     if (!m.active_loans || m.active_loans.length === 0) {
-      loansBox.append(badge("All member loans clear", "badge-ok"));
+      loansBox.append(badge(t("members.loansEmpty"), "badge-ok"));
     } else {
       const list = document.createElement("div");
       list.className = "stack";
@@ -423,10 +477,14 @@
         const item = document.createElement("div");
         item.className = "sub-card";
         const head = document.createElement("strong");
-        head.textContent = `${l.member} — Owed: ${fmtGil(l.total_owed_gil)}`;
+        head.textContent = t("members.loanHead", { member: l.member, owed: fmtGil(l.total_owed_gil) });
         const sub = document.createElement("span");
         sub.className = "text-sm muted";
-        sub.textContent = `Principal ${fmtGil(l.principal_gil)} · Due ${l.due_date} · Overdue ${l.overdue_days}d`;
+        sub.textContent = t("members.loanSub", {
+          principal: fmtGil(l.principal_gil),
+          due: l.due_date,
+          days: l.overdue_days,
+        });
         item.append(head, sub);
         list.append(item);
       });
@@ -440,7 +498,7 @@
     state.audits.forEach((a) => {
       const tr = document.createElement("tr");
       const stCell = document.createElement("td");
-      stCell.append(badge(a.status, a.variance_gil === 0 ? "badge-ok" : "badge-warn"));
+      stCell.append(badge(tStatus(a.status), a.variance_gil === 0 ? "badge-ok" : "badge-warn"));
       tr.append(
         td(a.audit_date),
         td(a.audited_by),
@@ -460,16 +518,16 @@
       const tr = document.createElement("tr");
       const actCell = document.createElement("td");
       if (d.linked_transaction_id) {
-        actCell.append(badge(`Linked #${d.linked_transaction_id}`, "badge-info"));
+        actCell.append(badge(t("audits.linkedId", { id: d.linked_transaction_id }), "badge-info"));
       } else if (isWriter) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "btn btn-secondary btn-sm";
-        btn.textContent = "Log Transaction";
+        btn.textContent = t("audits.logTxBtn");
         btn.addEventListener("click", () => openTxFromDelta(d));
         actCell.append(btn);
       } else {
-        actCell.textContent = "Unlinked";
+        actCell.textContent = t("audits.unlinked");
       }
       tr.append(
         td(d.observed_at.replace("T", " ").slice(0, 16)),
@@ -483,15 +541,15 @@
   }
 
   function formatCountdown(returnUnix) {
-    if (!returnUnix) return { ready: false, text: "Idle" };
+    if (!returnUnix) return { ready: false, text: t("subs.status.idle") };
     const diff = returnUnix - Math.floor(Date.now() / 1000);
-    if (diff <= 0) return { ready: true, text: "Ready!" };
+    if (diff <= 0) return { ready: true, text: t("subs.status.ready") };
     const days = Math.floor(diff / 86400);
     const hrs = Math.floor((diff % 86400) / 3600);
     const mins = Math.ceil((diff % 3600) / 60);
-    if (days >= 1) return { ready: false, text: `${days}d ${String(hrs).padStart(2, "0")}h` };
-    if (hrs >= 1) return { ready: false, text: `${hrs}h ${String(mins).padStart(2, "0")}m` };
-    return { ready: false, text: `${Math.max(1, mins)}m` };
+    if (days >= 1) return { ready: false, text: t("subs.countdown.days", { d: days, h: String(hrs).padStart(2, "0") }) };
+    if (hrs >= 1) return { ready: false, text: t("subs.countdown.hours", { h: hrs, m: String(mins).padStart(2, "0") }) };
+    return { ready: false, text: t("subs.countdown.mins", { m: Math.max(1, mins) }) };
   }
 
   function renderSubmarines() {
@@ -501,10 +559,10 @@
     const roiGrid = $("subs-roi-grid");
     roiGrid.replaceChildren();
     [
-      { label: "Total CAPEX & Upkeep", value: fmtGil(s.roi.capex_gil), note: `${s.roi.expense_entries} expense entry(s)` },
-      { label: "Total Revenue", value: fmtGil(s.roi.revenue_gil), note: `${s.roi.income_entries} income entry(s)` },
-      { label: "Submarine Net", value: fmtSignedGil(s.roi.net_profit_gil), note: s.roi.net_profit_gil >= 0 ? "Break-even reached" : "Capital recovery in progress" },
-      { label: "Cost Recovery / ROI", value: `${s.roi.roi_percent.toFixed(1)}%`, note: "Income / CAPEX" },
+      { label: t("subs.capex"), value: fmtGil(s.roi.capex_gil), note: t("subs.capexNote", { count: s.roi.expense_entries }) },
+      { label: t("subs.revenue"), value: fmtGil(s.roi.revenue_gil), note: t("subs.revenueNote", { count: s.roi.income_entries }) },
+      { label: t("subs.net"), value: fmtSignedGil(s.roi.net_profit_gil), note: s.roi.net_profit_gil >= 0 ? t("subs.netEven") : t("subs.netProgress") },
+      { label: t("subs.roi"), value: `${s.roi.roi_percent.toFixed(1)}%`, note: t("subs.roiNote") },
     ].forEach((c) => {
       const card = document.createElement("div");
       card.className = "kpi-card";
@@ -523,10 +581,15 @@
 
     const pill = $("subs-stock-pill");
     if (s.stock) {
-      pill.textContent = `MRM: ${s.stock.total_mrm} (${s.stock.full_repairs_left} repairs) · Ceruleum: ${s.stock.total_ceruleum} · ${s.stock.restock_status}`;
+      pill.textContent = t("subs.stockPill", {
+        mrm: s.stock.total_mrm,
+        repairs: s.stock.full_repairs_left,
+        cer: s.stock.total_ceruleum,
+        status: tStatus(s.stock.restock_status),
+      });
       pill.className = `badge ${s.stock.total_mrm < 200 ? "badge-warn" : "badge-ok"}`;
     } else {
-      pill.textContent = "Awaiting Workshop plugin sync";
+      pill.textContent = t("subs.stockAwaitLong");
       pill.className = "badge";
     }
 
@@ -535,7 +598,7 @@
     if (!s.fleet || s.fleet.length === 0) {
       const p = document.createElement("p");
       p.className = "muted text-sm";
-      p.textContent = "No submarines synced yet. Enter your Company Workshop with the CompanyLedger plugin running.";
+      p.textContent = t("subs.fleetEmpty");
       fleetGrid.append(p);
     } else {
       s.fleet.forEach((sub) => {
@@ -544,7 +607,7 @@
         const top = document.createElement("div");
         top.className = "copy-row";
         const title = document.createElement("strong");
-        title.textContent = `Sub ${sub.slot_index}: ${sub.name} (R${sub.rank})`;
+        title.textContent = t("subs.slotTitle", { slot: sub.slot_index, name: sub.name, rank: sub.rank });
         const status = formatCountdown(sub.return_time_unix);
         const stBadge = badge(status.text, status.ready ? "badge-ok" : "badge-info");
         stBadge.dataset.returnUnix = String(sub.return_time_unix || 0);
@@ -552,10 +615,13 @@
 
         const meta = document.createElement("div");
         meta.className = "text-sm muted";
-        meta.textContent = `Build: ${sub.build_code} · Route: ${sub.route_code}`;
+        meta.textContent = t("subs.slotMeta", { build: sub.build_code, route: sub.route_code });
         const sal = document.createElement("div");
         sal.className = "text-sm";
-        sal.textContent = `Last Salvage: ${fmtGil(sub.salvaged_accessories_gil)} (Total Vendor: ${fmtGil(sub.total_vendor_gil)})`;
+        sal.textContent = t("subs.slotSalvage", {
+          sal: fmtGil(sub.salvaged_accessories_gil),
+          total: fmtGil(sub.total_vendor_gil),
+        });
         card.append(top, meta, sal);
         fleetGrid.append(card);
       });
@@ -589,17 +655,17 @@
     kbody.replaceChildren();
     state.apiKeys.forEach((k) => {
       const tr = document.createElement("tr");
-      const st = badge(k.revoked_at ? "Revoked" : "Active", k.revoked_at ? "badge-bad" : "badge-ok");
+      const st = badge(tStatus(k.revoked_at ? "Revoked" : "Active"), k.revoked_at ? "badge-bad" : "badge-ok");
       const act = document.createElement("td");
       if (!k.revoked_at) {
         const rev = document.createElement("button");
         rev.type = "button";
         rev.className = "btn btn-danger btn-sm";
-        rev.textContent = "Revoke";
+        rev.textContent = t("common.revoke");
         rev.addEventListener("click", async () => {
           try {
             await api(`/api/v1/api-keys/${k.id}`, { method: "DELETE" });
-            toast("API key revoked");
+            toast(t("toast.keyRevoked"));
             await refreshAll();
           } catch (err) {
             toast(err.message, "error");
@@ -611,7 +677,7 @@
         td(k.label),
         td(k.scope),
         td(k.key_prefix),
-        td(k.last_used_at ? k.last_used_at.slice(0, 16).replace("T", " ") : "Never"),
+        td(k.last_used_at ? k.last_used_at.slice(0, 16).replace("T", " ") : t("common.never")),
         st,
         act
       );
@@ -623,19 +689,19 @@
     state.webhooks.forEach((w) => {
       const tr = document.createElement("tr");
       const triggers = [
-        w.notify_on_audit && "Audit",
-        w.notify_on_tx && "Tx",
-        w.notify_on_delta && `Delta>=${w.min_delta_gil}`,
-      ].filter(Boolean).join(", ") || "None";
+        w.notify_on_audit && t("settings.whTriggerAudit"),
+        w.notify_on_tx && t("settings.whTriggerTx"),
+        w.notify_on_delta && t("settings.whTriggerDelta", { min: w.min_delta_gil }),
+      ].filter(Boolean).join(", ") || t("common.none");
       const act = document.createElement("td");
       const del = document.createElement("button");
       del.type = "button";
       del.className = "btn btn-danger btn-sm";
-      del.textContent = "Remove";
+      del.textContent = t("common.remove");
       del.addEventListener("click", async () => {
         try {
           await api(`/api/v1/webhooks/${w.id}`, { method: "DELETE" });
-          toast("Webhook removed");
+          toast(t("toast.webhookRemoved"));
           await refreshAll();
         } catch (err) {
           toast(err.message, "error");
@@ -655,17 +721,13 @@
     document.querySelectorAll(".view-section").forEach((sec) => {
       sec.hidden = sec.id !== `view-${name}`;
     });
-    const titles = {
-      dashboard: ["Dashboard", "Free Company treasury & workshop overview"],
-      ledger: ["Ledger", "Unified chronological transactions and CSV tools"],
-      members: ["Members & Loans", "Deposit shares and compound overdue loan tracking"],
-      audits: ["Audits & Deltas", "Append-only chest verifications and plugin Gil deltas"],
-      submarines: ["Submarines", "4-slot fleet status, MRM stock, and voyage loot history"],
-      settings: ["Settings", "FC configuration, scoped API keys, and Discord webhooks"],
-    };
-    const [t, sub] = titles[name] || ["CompanyLedger", ""];
-    $("page-title").textContent = t;
-    $("page-subtitle").textContent = sub;
+    const titleKey = `view.${name}.title`;
+    const subKey = `view.${name}.sub`;
+    const titleText = t(titleKey);
+    $("page-title").textContent = titleText;
+    $("page-subtitle").textContent = t(subKey);
+    const brand = state.overview?.fc_name || state.me?.fc_name || "CompanyLedger";
+    document.title = t("meta.pageTitle", { page: titleText, brand });
   }
 
   function syncTxDialogFields() {
@@ -683,7 +745,7 @@
     $("tx-category").value = delta.delta_gil >= 0 ? "Market Board / Crafting" : "Consumables Buying";
     $("tx-date").value = (delta.observed_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
     $("tx-amount").value = String(Math.abs(delta.delta_gil));
-    $("tx-details").value = `Observed chest delta (${fmtSignedGil(delta.delta_gil)})`;
+    $("tx-details").value = t("audits.deltaDetailsPrefix", { delta: fmtSignedGil(delta.delta_gil) });
     openDialog("tx-dialog");
   }
 
@@ -701,6 +763,11 @@
   }
 
   // Event bindings
+  i18n.onChange(() => {
+    updateShellChrome();
+    renderAll();
+  });
+
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
@@ -716,6 +783,7 @@
       $("auth-screen").hidden = false;
       $("login-form").hidden = false;
       $("discord-login-btn").hidden = !state.me?.discord_oauth_enabled;
+      updateShellChrome();
     }
   });
 
@@ -732,7 +800,7 @@
           password: $("setup-password").value,
         },
       });
-      toast("Server initialized");
+      toast(t("toast.serverInit"));
       await bootstrap();
     } catch (err) {
       $("setup-error").textContent = err.message;
@@ -788,7 +856,7 @@
         },
       });
       closeDialog("tx-dialog");
-      toast("Transaction saved");
+      toast(t("toast.txSaved"));
       await refreshAll();
     } catch (err) {
       $("tx-form-error").textContent = err.message;
@@ -799,7 +867,7 @@
   const openAuditModal = () => {
     $("audit-form").reset();
     $("audit-date").value = new Date().toISOString().slice(0, 10);
-    $("audit-by").value = state.me?.user || "Admin";
+    $("audit-by").value = state.me?.user || t("common.adminDefault");
     openDialog("audit-dialog");
   };
   $("btn-quick-audit").addEventListener("click", openAuditModal);
@@ -820,7 +888,10 @@
         },
       });
       closeDialog("audit-dialog");
-      toast(`Audit saved (${saved.status}, variance ${fmtSignedGil(saved.variance_gil)})`);
+      toast(t("toast.auditSaved", {
+        status: tStatus(saved.status),
+        variance: fmtSignedGil(saved.variance_gil),
+      }));
       await refreshAll();
     } catch (err) {
       $("audit-form-error").textContent = err.message;
@@ -848,7 +919,7 @@
         },
       });
       closeDialog("member-dialog");
-      toast("Member saved");
+      toast(t("toast.memberSaved"));
       await refreshAll();
     } catch (err) {
       $("member-form-error").textContent = err.message;
@@ -871,7 +942,7 @@
     $("import-form-error").hidden = true;
     const csv = $("import-text").value;
     if (!csv.trim()) {
-      $("import-form-error").textContent = "Select a CSV file or paste CSV contents.";
+      $("import-form-error").textContent = t("importDlg.emptyError");
       $("import-form-error").hidden = false;
       return;
     }
@@ -881,7 +952,7 @@
         body: { csv },
       });
       closeDialog("import-dialog");
-      toast(`Imported ${res.imported} row(s), skipped ${res.skipped}`);
+      toast(t("toast.csvImported", { imported: res.imported, skipped: res.skipped }));
       await refreshAll();
     } catch (err) {
       $("import-form-error").textContent = err.message;
@@ -906,7 +977,7 @@
           public_readonly: $("set-public-readonly").checked,
         },
       });
-      toast("Settings updated");
+      toast(t("toast.settingsUpdated"));
       await refreshAll();
     } catch (err) {
       toast(err.message, "error");
@@ -924,7 +995,7 @@
       $("apikey-label").value = "";
       $("new-apikey-value").textContent = res.plaintext_key;
       $("new-apikey-banner").hidden = false;
-      toast("API key created");
+      toast(t("toast.keyCreated"));
       await refreshAll();
     } catch (err) {
       toast(err.message, "error");
@@ -936,7 +1007,7 @@
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(val);
-        toast("Copied API key");
+        toast(t("toast.keyCopied"));
         return;
       }
     } catch {
@@ -955,7 +1026,7 @@
     } finally {
       ta.remove();
     }
-    toast(ok ? "Copied API key" : "Copy failed; select the key manually", ok ? "ok" : "error");
+    toast(ok ? t("toast.keyCopied") : t("toast.keyCopyFail"), ok ? "ok" : "error");
   });
 
   $("webhook-form").addEventListener("submit", async (e) => {
@@ -975,7 +1046,7 @@
       });
       $("wh-name").value = "";
       $("wh-url").value = "";
-      toast("Webhook added");
+      toast(t("toast.webhookAdded"));
       await refreshAll();
     } catch (err) {
       toast(err.message, "error");

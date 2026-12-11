@@ -36,7 +36,7 @@ echo "Health response:"
 curl -fsS "http://127.0.0.1:${PORT}/api/v1/health"
 echo ""
 
-for asset in "/" "/styles.css" "/app.js" "/charts.js"; do
+for asset in "/" "/styles.css" "/i18n.js" "/app.js" "/charts.js"; do
   code="$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${PORT}${asset}")"
   if [[ "$code" != "200" ]]; then
     echo "Expected HTTP 200 for ${asset}, got ${code}" >&2

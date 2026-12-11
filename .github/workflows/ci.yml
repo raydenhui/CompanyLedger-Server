@@ -81,7 +81,7 @@ jobs:
 
       - name: Verify minimum Go test count
         env:
-          MINIMUM_TESTS: "5"
+          MINIMUM_TESTS: "6"
         run: |
           passed=$(grep -c '^--- PASS:' test-output.txt || true)
           echo "Go tests passed: $passed (floor: $MINIMUM_TESTS)"
