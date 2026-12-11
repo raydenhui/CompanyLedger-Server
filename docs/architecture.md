@@ -28,16 +28,25 @@ flowchart LR
 - **Mode 2 (Standalone PC-Local):** Zero server required. Players run only `CompanyLedger` inside
   Dalamud and inspect saved history directly on their PC.
 
-## Lightweight Tech Stack Evaluation
+## Chosen Tech Stack (Go + SQLite WAL + Embedded Web UI)
 
-The primary design constraint is **minimal memory footprint and effortless self-hosting** (single
-process, single container, zero external database daemon by default):
+`CompanyLedger-Server` runs as a single static Go binary (`CGO_ENABLED=0`) inside a tiny Alpine
+container (`mem_limit: 64m` in `docker-compose.yml`):
 
-| Option | Runtime & Web UI | Database | Typical Idle RAM | Image Size | Trade-offs |
-| --- | --- | --- | --- | --- | --- |
-| **Go + Embedded Static UI (Recommended)** | Go `net/http` (`chi` or stdlib `ServeMux`) + prebuilt lightweight HTML/JS (`embed.FS`, e.g., Alpine/HTMX or small Preact/Vite bundle) | SQLite (`modernc.org/sqlite` or `mattn/go-sqlite3`, WAL mode) | **15–30 MB** | **15–25 MB** | Lowest RAM and disk footprint; compiles to one static binary; simple single-file SQLite backup. |
-| **Python 3.11 + FastAPI + Static UI** | FastAPI / Starlette + Uvicorn + static HTML/JS | SQLite (`aiosqlite`, WAL mode) | **50–80 MB** | **120–180 MB** | Higher memory than Go, though easy to share schemas and helpers with `nedyaR-cogs` (`fcfinance`). |
-| **ASP.NET Core (.NET 10) + Static UI** | Minimal API + static HTML/JS | SQLite (`Microsoft.Data.Sqlite`, WAL mode) | **60–100 MB** | **110–190 MB** | Higher RAM, though shares C# domain DTOs directly with `CompanyLedger.Core`. |
+- **HTTP API & Static Assets:** Go 1.24 `net/http` stdlib `ServeMux` with gzip compression and
+  `web/embed.go` (`//go:embed static/*`) serving vanilla HTML/CSS/SVG/JS with zero CDN or bundler
+  dependencies.
+- **Database:** Embedded `modernc.org/sqlite` in WAL mode (`PRAGMA journal_mode=WAL;
+  PRAGMA foreign_keys=ON;`, single-writer connection pool) persisted at `/data/companyledger.db`.
+- **Auth & Security:** `bcrypt` password hashing, HMAC-SHA256 signed `HttpOnly` session cookies,
+  optional Discord OAuth2 (`identify`), and SHA-256 hashed scoped Bearer API keys (`plugin_sync`,
+  `discord_bot`, `readonly`).
+
+| Metric | Target |
+| --- | --- |
+| External DB daemon | None (embedded SQLite WAL) |
+| Idle memory footprint | <= 30 MB RSS (`64m` container limit) |
+| Runtime dependencies | Zero (single static binary on `alpine:3.21`) |
 
 ### Shared Storage Principles
 

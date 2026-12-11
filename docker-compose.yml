@@ -1,0 +1,23 @@
+services:
+  companyledger-server:
+    build: .
+    image: companyledger-server:latest
+    container_name: companyledger-server
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      PORT: "8080"
+      DATA_DIR: "/data"
+      FC_NAME: "${FC_NAME:-Free Company}"
+      BASE_URL: "${BASE_URL:-}"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      DISCORD_CLIENT_ID: "${DISCORD_CLIENT_ID:-}"
+      DISCORD_CLIENT_SECRET: "${DISCORD_CLIENT_SECRET:-}"
+      DISCORD_ADMIN_IDS: "${DISCORD_ADMIN_IDS:-}"
+      PUBLIC_READONLY: "${PUBLIC_READONLY:-false}"
+    volumes:
+      - ./data:/data
+    mem_limit: 64m
+    cpus: 0.5

@@ -1,0 +1,9 @@
+.git
+.cache
+data
+test-output.txt
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
