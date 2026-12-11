@@ -34,8 +34,9 @@ flowchart LR
 container (`mem_limit: 64m` in `docker-compose.yml`):
 
 - **HTTP API & Static Assets:** Go 1.24 `net/http` stdlib `ServeMux` with gzip compression and
-  `web/embed.go` (`//go:embed static/*`) serving vanilla HTML/CSS/SVG/JS with zero CDN or bundler
-  dependencies.
+  `web/embed.go` (`//go:embed static/*`) serving vanilla HTML/CSS/SVG/JS (`index.html`,
+  `styles.css`, `i18n.js`, `charts.js`, `app.js` with 7-language client i18n) with zero CDN or
+  bundler dependencies.
 - **Database:** Embedded `modernc.org/sqlite` in WAL mode (`PRAGMA journal_mode=WAL;
   PRAGMA foreign_keys=ON;`, single-writer connection pool) persisted at `/data/companyledger.db`.
 - **Auth & Security:** `bcrypt` password hashing, HMAC-SHA256 signed `HttpOnly` session cookies,

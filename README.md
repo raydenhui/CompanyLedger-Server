@@ -17,7 +17,8 @@ Players and Free Companies can choose the setup that fits their needs:
 ## Features
 
 - **Single lightweight binary / container:** No external PostgreSQL, Redis, or Node build chain required (`mem_limit: 64m` in `docker-compose.yml`).
-- **Full Web UI embedded directly in the binary:**
+- **Full Web UI embedded directly in the binary (7 languages):**
+  - Built-in language selector supporting English, Japanese (`日本語`), German (`Deutsch`), French (`Français`), Traditional Chinese (`繁體中文`), Simplified Chinese (`简体中文`), and Korean (`한국어`) with automatic browser detection.
   - Dashboard with live KPIs, treasury reconciliation, Chest Balance trend chart, and Operating Expense breakdown chart.
   - Unified Ledger with search, filters, `FormRecord(Current)` Google Sheet CSV importer, and UTF-8 CSV export.
   - Member contribution leaderboard & active compound-interest overdue loans.

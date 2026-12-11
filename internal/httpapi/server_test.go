@@ -73,7 +73,7 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 	if r := doReq(t, h, http.MethodGet, "/api/v1/health", nil, nil, ""); r.Code != http.StatusOK {
 		t.Fatalf("/health status = %d", r.Code)
 	}
-	for _, asset := range []string{"/", "/styles.css", "/app.js", "/charts.js"} {
+	for _, asset := range []string{"/", "/styles.css", "/i18n.js", "/app.js", "/charts.js"} {
 		if r := doReq(t, h, http.MethodGet, asset, nil, nil, ""); r.Code != http.StatusOK {
 			t.Fatalf("asset %s status = %d", asset, r.Code)
 		}
