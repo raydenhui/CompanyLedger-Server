@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a bug, accounting mismatch, or deployment issue in CompanyLedger-Server
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component / Area
+      options:
+        - "Web UI"
+        - "REST API (/api/v1)"
+        - "SQLite / Accounting Math"
+        - "Auth (Discord OAuth2 / API Keys)"
+        - "Docker / Deployment"
+        - "Plugin or Discord Cog Sync"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened & steps to reproduce
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Server version/commit, deployment method (Docker/binary), and client (Browser/CompanyLedger/fcfinance).
+      placeholder: "e.g. Docker Compose, SQLite, CompanyLedger 0.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output (optional)
+      description: >
+        Always redact session secrets, Discord OAuth2 secrets, Bearer API keys, and Discord
+        webhook URLs before posting.

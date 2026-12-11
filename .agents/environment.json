@@ -1,0 +1,3 @@
+{
+  "install": "set -euo pipefail; echo 'CompanyLedger-Server Phase 1 foundation ready (stack bootstrap pending Phase 2).'"
+}

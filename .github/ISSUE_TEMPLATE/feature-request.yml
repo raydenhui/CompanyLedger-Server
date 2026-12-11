@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest a new dashboard view, API endpoint, or deployment feature
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - "Web UI Dashboard"
+        - "Members & Loans"
+        - "Submersible & Voyage Analytics"
+        - "REST API / Auth"
+        - "Google Sheets Import / Export"
+        - "Docker & Low-Memory Tuning"
+        - "Other"
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like to see?
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why is this useful?
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)

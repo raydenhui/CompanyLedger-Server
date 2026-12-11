@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  foundation-checks:
+    name: Validate foundation & syntax
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: python -m pip install --quiet pyyaml
+
+      - name: Validate foundation files, JSON, and YAML
+        run: |
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+          import yaml
+
+          required_files = [
+              "LICENSE",
+              "README.md",
+              "AGENTS.md",
+              "SECURITY.md",
+              "docs/architecture.md",
+              "docs/api-contract.md",
+              "docs/testing.md",
+              ".github/PULL_REQUEST_TEMPLATE.md",
+          ]
+          missing = [p for p in required_files if not Path(p).is_file()]
+          if missing:
+              raise SystemExit(f"Missing required foundation files: {missing}")
+
+          for path in sorted(Path(".").rglob("*.json")):
+              if ".git" in path.parts or "node_modules" in path.parts:
+                  continue
+              json.loads(path.read_text(encoding="utf-8"))
+              print(f"JSON OK: {path}")
+
+          for pattern in ("*.yml", "*.yaml"):
+              for path in sorted(Path(".github").rglob(pattern)):
+                  yaml.safe_load(path.read_text(encoding="utf-8"))
+                  print(f"YAML OK: {path}")
+          EOF
+
+      - name: Validate shell scripts syntax
+        run: |
+          shopt -s nullglob
+          scripts=(scripts/*.sh)
+          if [[ ${#scripts[@]} -gt 0 ]]; then
+            bash -n "${scripts[@]}"
+            echo "Validated ${#scripts[@]} shell script(s)."
+          else
+            echo "No scripts/*.sh present yet (Phase 1 foundation)."
+          fi
