@@ -28,6 +28,18 @@ Run full HTTP integration tests against an ephemeral SQLite database (`:memory:`
   audit posts never corrupts SQLite WAL state or duplicates loot rows.
 - **Contract compatibility:** Fixtures match the exact JSON payloads produced by
   `CompanyLedger.Core` and consumed by `nedyaR-cogs/fcfinance`.
+- **Red-team security & timezone suites (`internal/httpapi/security_test.go`,
+  `internal/webhook/discord_test.go`, `web/embed_test.go`):**
+  - Forged/tampered/expired session cookies, password-rotation session revocation, account
+    deactivation/deletion revocation, uniform login errors, and revoked API key checks.
+  - Strict `admin` vs `officer` vs `member` RBAC boundaries, registration invite-code gate, and
+    role-escalation blocking.
+  - Brute-force per-IP rate limiting with `X-Forwarded-For` anti-spoofing and trusted proxy support.
+  - Security headers (`CSP`, `no-store`, `X-Frame-Options`), BREACH gzip exclusions, CSRF
+    `Origin`/`Referer`/`Sec-Fetch-Site`/HTTPS-downgrade checks, and JSON `Content-Type` enforcement.
+  - SQLi probe resilience, Discord webhook host/DNS private-IP SSRF blocking, CSV formula
+    neutralization, body/array/Gil bounds, inline CSP/DOM static safety across all embedded assets,
+    and server-local timezone storage with exact `return_time_unix` preservation.
 
 ## Tier 3: Container Smoke & Memory Footprint Checklist
 

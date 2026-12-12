@@ -136,3 +136,41 @@ func TestEmbeddedI18nCompleteness(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedStaticCSPAndNoUnsafeDOM(t *testing.T) {
+	fsys := StaticFS()
+	readAsset := func(name string) string {
+		b, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(b)
+	}
+
+	indexHTML := readAsset("index.html")
+	scriptOpenRe := regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
+	for _, m := range scriptOpenRe.FindAllStringSubmatch(indexHTML, -1) {
+		attrs := m[1]
+		body := strings.TrimSpace(m[2])
+		if !regexp.MustCompile(`(?i)\bsrc\s*=`).MatchString(attrs) {
+			t.Errorf("inline <script> without src attribute found in index.html: %q", m[0])
+		}
+		if body != "" {
+			t.Errorf("inline <script> body forbidden by CSP found in index.html: %q", body)
+		}
+	}
+	if m := regexp.MustCompile(`(?i)\son[a-z]+\s*=`).FindString(indexHTML); m != "" {
+		t.Errorf("inline event handler attribute %q forbidden by CSP found in index.html", m)
+	}
+	if m := regexp.MustCompile(`(?i)\sstyle\s*=`).FindString(indexHTML); m != "" {
+		t.Errorf("inline style attribute %q forbidden by CSP found in index.html", m)
+	}
+
+	unsafeJSRe := regexp.MustCompile(`\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\.write\b|\beval\s*\(|\bnew\s+Function\b`)
+	for _, jsFile := range []string{"app.js", "charts.js", "i18n.js"} {
+		src := readAsset(jsFile)
+		if m := unsafeJSRe.FindString(src); m != "" {
+			t.Errorf("%s contains unsafe DOM/eval construct %q", jsFile, m)
+		}
+	}
+}
