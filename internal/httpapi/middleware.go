@@ -4,8 +4,12 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,15 +24,20 @@ type capability int
 
 const (
 	capRead capability = iota + 1
+	capSessionUser
 	capTelemetryWrite
 	capLedgerWrite
-	capOfficerAdmin
+	capOfficerWrite
+	capAdminOnly
 )
 
 // AuthContext describes the authenticated caller on an incoming HTTP request.
 type AuthContext struct {
 	Authenticated bool
 	Subject       string
+	UserID        int64
+	Username      string
+	CharacterName string
 	Name          string
 	Role          string
 	AuthType      string
@@ -78,13 +87,61 @@ func (s *Server) authenticateRequest(r *http.Request) (AuthContext, error) {
 	if err != nil {
 		return AuthContext{}, nil
 	}
-	return AuthContext{
-		Authenticated: true,
-		Subject:       claims.Subject,
-		Name:          claims.Name,
-		Role:          claims.Role,
-		AuthType:      "session",
-	}, nil
+
+	// Verify session against live SQLite account state to enforce revocations, deactivations, and role updates.
+	if claims.Subject == "admin" {
+		charName, adminVer, err := s.store.GetAdminProfile()
+		if err != nil || claims.TokenVersion != adminVer {
+			return AuthContext{}, nil
+		}
+		display := "Admin"
+		if charName != "" {
+			display = charName
+		}
+		return AuthContext{
+			Authenticated: true,
+			Subject:       "admin",
+			Username:      "admin",
+			CharacterName: charName,
+			Name:          display,
+			Role:          "admin",
+			AuthType:      "session",
+		}, nil
+	}
+
+	if claims.UserID > 0 {
+		u, err := s.store.FindUserByID(claims.UserID)
+		if err != nil || !u.IsActive || u.SessionVersion != claims.TokenVersion {
+			return AuthContext{}, nil
+		}
+		display := u.Username
+		if u.CharacterName != "" {
+			display = u.CharacterName
+		}
+		return AuthContext{
+			Authenticated: true,
+			Subject:       claims.Subject,
+			UserID:        u.ID,
+			Username:      u.Username,
+			CharacterName: u.CharacterName,
+			Name:          display,
+			Role:          u.Role,
+			AuthType:      "session",
+		}, nil
+	}
+
+	if strings.HasPrefix(claims.Subject, "discord:") && claims.Role != "" {
+		return AuthContext{
+			Authenticated: true,
+			Subject:       claims.Subject,
+			CharacterName: claims.Name,
+			Name:          claims.Name,
+			Role:          claims.Role,
+			AuthType:      "session",
+		}, nil
+	}
+
+	return AuthContext{}, nil
 }
 
 func (s *Server) require(capRequired capability, next http.HandlerFunc) http.HandlerFunc {
@@ -111,6 +168,13 @@ func (s *Server) require(capRequired capability, next http.HandlerFunc) http.Han
 				return
 			}
 
+		case capSessionUser:
+			if !ctxAuth.Authenticated {
+				writeError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			allowed = ctxAuth.AuthType == "session"
+
 		case capTelemetryWrite:
 			if !ctxAuth.Authenticated {
 				writeError(w, http.StatusUnauthorized, "authentication required")
@@ -127,12 +191,19 @@ func (s *Server) require(capRequired capability, next http.HandlerFunc) http.Han
 			allowed = (ctxAuth.AuthType == "session" && (ctxAuth.Role == "admin" || ctxAuth.Role == "officer")) ||
 				(ctxAuth.AuthType == "api_key" && (ctxAuth.KeyScope == domain.ScopePluginSync || ctxAuth.KeyScope == domain.ScopeDiscordBot))
 
-		case capOfficerAdmin:
+		case capOfficerWrite:
 			if !ctxAuth.Authenticated {
 				writeError(w, http.StatusUnauthorized, "authentication required")
 				return
 			}
 			allowed = ctxAuth.AuthType == "session" && (ctxAuth.Role == "admin" || ctxAuth.Role == "officer")
+
+		case capAdminOnly:
+			if !ctxAuth.Authenticated {
+				writeError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			allowed = ctxAuth.AuthType == "session" && ctxAuth.Role == "admin"
 		}
 
 		if !allowed {
@@ -149,13 +220,92 @@ type errUnauthorized string
 
 func (e errUnauthorized) Error() string { return string(e) }
 
-func securityAndGzipMiddleware(next http.Handler) http.Handler {
+const cspHeader = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+func (s *Server) checkCSRFAndContentType(r *http.Request) (int, string) {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut &&
+		r.Method != http.MethodPatch && r.Method != http.MethodDelete {
+		return 0, ""
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		return 0, ""
+	}
+	if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+		return 0, ""
+	}
+
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return http.StatusForbidden, "cross-site request rejected"
+	}
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		if !originMatchesRequest(orig, r, s.cfg.BaseURL, s.isHTTPS(r)) {
+			return http.StatusForbidden, "cross-origin request rejected"
+		}
+	} else if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		if !originMatchesRequest(ref, r, s.cfg.BaseURL, s.isHTTPS(r)) {
+			return http.StatusForbidden, "cross-origin referer rejected"
+		}
+	}
+
+	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+		p := r.URL.Path
+		if p != "/api/v1/import/csv" && p != "/api/v1/auth/logout" && p != "/api/v1/invite-code/rotate" {
+			ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+			mediaType, _, err := mime.ParseMediaType(ct)
+			if err != nil || mediaType != "application/json" {
+				return http.StatusUnsupportedMediaType, "content-type application/json is required"
+			}
+		}
+	}
+	return 0, ""
+}
+
+func originMatchesRequest(rawOrigin string, r *http.Request, baseURL string, expectHTTPS bool) bool {
+	u, err := url.Parse(rawOrigin)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
+	expectedScheme := "http"
+	if expectHTTPS {
+		expectedScheme = "https"
+	}
+	if strings.EqualFold(u.Host, r.Host) && strings.EqualFold(u.Scheme, expectedScheme) {
+		return true
+	}
+	if baseURL != "" {
+		if bu, berr := url.Parse(baseURL); berr == nil && bu.Host != "" &&
+			strings.EqualFold(u.Host, bu.Host) && strings.EqualFold(u.Scheme, bu.Scheme) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Content-Security-Policy", cspHeader)
 
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Pragma", "no-cache")
+		}
+
+		if status, msg := s.checkCSRFAndContentType(r); status != 0 {
+			writeError(w, status, msg)
+			return
+		}
+
+		// Skip gzip on secret-bearing auth, API key, and invite routes to avoid BREACH side-channels.
+		skipGzip := strings.HasPrefix(r.URL.Path, "/api/v1/auth/") ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/api-keys") ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/invite-code") ||
+			!strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+		if skipGzip {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -200,20 +350,42 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func decodeJSON(r *http.Request, dst any, maxBytes int64) error {
+func writeRateLimitError(w http.ResponseWriter, retryAfterSec int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSec))
+	writeError(w, http.StatusTooManyRequests, "too many attempts; please wait and try again")
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) (int, error) {
 	if maxBytes <= 0 {
 		maxBytes = 1 << 20 // 1 MiB default
 	}
-	body := io.LimitReader(r.Body, maxBytes)
-	dec := json.NewDecoder(body)
-	return dec.Decode(dst)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return http.StatusRequestEntityTooLarge, errors.New("request body too large")
+		}
+		return http.StatusBadRequest, errors.New("invalid json payload")
+	}
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return http.StatusBadRequest, errors.New("unexpected trailing data after json body")
+	}
+	return 0, nil
 }
 
-func isHTTPS(r *http.Request) bool {
-	if r.TLS != nil {
+func (s *Server) isHTTPS(r *http.Request) bool {
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		return true
 	}
-	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	if s.cfg.BaseURL != "" {
+		if bu, err := url.Parse(s.cfg.BaseURL); err == nil && strings.EqualFold(bu.Scheme, "https") &&
+			bu.Host != "" && strings.EqualFold(r.Host, bu.Host) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, claims domain.SessionClaims) error {
@@ -228,7 +400,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, claims
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   s.isHTTPS(r),
 		MaxAge:   7 * 24 * 3600,
 	})
 	return nil

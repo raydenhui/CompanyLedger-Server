@@ -18,8 +18,8 @@ func (s *Server) handleImportCSV(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			CSV string `json:"csv"`
 		}
-		if err := decodeJSON(r, &body, 8<<20); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid json payload")
+		if status, err := decodeJSON(w, r, &body, 8<<20); err != nil {
+			writeError(w, status, err.Error())
 			return
 		}
 		csvReader = strings.NewReader(body.CSV)

@@ -150,6 +150,7 @@ func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	var txs []domain.Transaction
 	for rows.Next() {
 		var t domain.Transaction
@@ -160,6 +161,7 @@ func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 		); err != nil {
 			return nil, err
 		}
+		t.CreatedAt = domain.NormalizeTimestampToLocation(t.CreatedAt, loc)
 		txs = append(txs, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -300,6 +302,7 @@ func (s *Store) ListMembers() ([]domain.Member, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	var out []domain.Member
 	for rows.Next() {
 		var m domain.Member
@@ -308,9 +311,48 @@ func (s *Store) ListMembers() ([]domain.Member, error) {
 			return nil, err
 		}
 		m.IsActive = active != 0
+		m.CreatedAt = domain.NormalizeTimestampToLocation(m.CreatedAt, loc)
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// GetMemberByID looks up a member by ID.
+func (s *Store) GetMemberByID(id int64) (*domain.Member, error) {
+	var m domain.Member
+	var active int
+	err := s.sql.QueryRow(`
+		SELECT id, character_name, discord_user_id, role, is_active, created_at
+		FROM members WHERE id = ? LIMIT 1
+	`, id).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.IsActive = active != 0
+	m.CreatedAt = domain.NormalizeTimestampToLocation(m.CreatedAt, s.location())
+	return &m, nil
+}
+
+// GetMemberByName looks up a member by case-insensitive character name.
+func (s *Store) GetMemberByName(name string) (*domain.Member, error) {
+	var m domain.Member
+	var active int
+	err := s.sql.QueryRow(`
+		SELECT id, character_name, discord_user_id, role, is_active, created_at
+		FROM members WHERE character_name = ? LIMIT 1
+	`, strings.TrimSpace(name)).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.IsActive = active != 0
+	m.CreatedAt = domain.NormalizeTimestampToLocation(m.CreatedAt, s.location())
+	return &m, nil
 }
 
 // FindMemberByDiscordID looks up an active FC member by Discord snowflake ID.
@@ -331,14 +373,15 @@ func (s *Store) FindMemberByDiscordID(discordID string) (*domain.Member, error) 
 		return nil, err
 	}
 	m.IsActive = active != 0
+	m.CreatedAt = domain.NormalizeTimestampToLocation(m.CreatedAt, s.location())
 	return &m, nil
 }
 
 // UpsertMember inserts or updates a member roster record.
 func (s *Store) UpsertMember(name, discordUserID, role string, isActive bool, now time.Time) (domain.Member, error) {
-	cleanName := strings.TrimSpace(name)
-	if cleanName == "" {
-		return domain.Member{}, errors.New("character_name is required")
+	cleanName, err := domain.ValidateCharacterName(name, true)
+	if err != nil {
+		return domain.Member{}, errors.New("character_name is required and must be valid")
 	}
 	cleanRole := strings.ToLower(strings.TrimSpace(role))
 	switch cleanRole {
@@ -353,14 +396,14 @@ func (s *Store) UpsertMember(name, discordUserID, role string, isActive bool, no
 		activeVal = 1
 	}
 
-	_, err := s.sql.Exec(`
+	_, err = s.sql.Exec(`
 		INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(character_name) DO UPDATE SET
 			discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END,
 			role = excluded.role,
 			is_active = excluded.is_active
-	`, cleanName, strings.TrimSpace(discordUserID), cleanRole, activeVal, now.UTC().Format(time.RFC3339))
+	`, cleanName, strings.TrimSpace(discordUserID), cleanRole, activeVal, now.Format(time.RFC3339))
 	if err != nil {
 		return domain.Member{}, err
 	}
@@ -372,6 +415,7 @@ func (s *Store) UpsertMember(name, discordUserID, role string, isActive bool, no
 		FROM members WHERE character_name = ?
 	`, cleanName).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
 	m.IsActive = active != 0
+	m.CreatedAt = domain.NormalizeTimestampToLocation(m.CreatedAt, s.location())
 	return m, err
 }
 
@@ -390,8 +434,8 @@ func (s *Store) DeleteMember(id int64) error {
 
 // RecordChestAudit computes expected chest balance from ledger transactions and saves an append-only audit.
 func (s *Store) RecordChestAudit(req domain.ChestAuditCreateRequest, fallbackActor string, now time.Time) (domain.ChestAudit, error) {
-	if req.ActualGil < 0 {
-		return domain.ChestAudit{}, errors.New("actual_gil cannot be negative")
+	if req.ActualGil < 0 || req.ActualGil > 100_000_000_000 {
+		return domain.ChestAudit{}, errors.New("actual_gil must be between 0 and 100,000,000,000")
 	}
 	auditDate, err := domain.NormalizeDate(req.AuditDate, now)
 	if err != nil {
@@ -422,7 +466,7 @@ func (s *Store) RecordChestAudit(req domain.ChestAuditCreateRequest, fallbackAct
 		source = "web"
 	}
 
-	auditedAt := now.UTC().Format(time.RFC3339)
+	auditedAt := now.Format(time.RFC3339)
 	notes := strings.TrimSpace(req.Notes)
 
 	res, err := s.sql.Exec(`
@@ -462,6 +506,7 @@ func (s *Store) ListChestAudits(limit int) ([]domain.ChestAudit, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	out := []domain.ChestAudit{}
 	for rows.Next() {
 		var a domain.ChestAudit
@@ -471,6 +516,7 @@ func (s *Store) ListChestAudits(limit int) ([]domain.ChestAudit, error) {
 		); err != nil {
 			return nil, err
 		}
+		a.AuditedAt = domain.NormalizeTimestampToLocation(a.AuditedAt, loc)
 		out = append(out, a)
 	}
 	return out, rows.Err()
@@ -487,10 +533,10 @@ func (s *Store) LatestChestAudit() (*domain.ChestAudit, error) {
 
 // RecordGilDelta inserts an observed chest Gil delta idempotently.
 func (s *Store) RecordGilDelta(req domain.GilDeltaCreateRequest, fallbackActor string, now time.Time) (domain.GilDelta, bool, error) {
-	obsAt := strings.TrimSpace(req.ObservedAt)
-	if obsAt == "" {
-		obsAt = now.UTC().Format(time.RFC3339)
+	if req.PreviousGil < 0 || req.NewGil < 0 {
+		return domain.GilDelta{}, false, errors.New("gil balances cannot be negative")
 	}
+	obsAt := domain.FormatServerTimestamp(req.ObservedAt, now)
 	delta := req.DeltaGil
 	if delta == 0 && req.NewGil != req.PreviousGil {
 		delta = req.NewGil - req.PreviousGil
@@ -521,6 +567,7 @@ func (s *Store) RecordGilDelta(req domain.GilDeltaCreateRequest, fallbackActor s
 		&out.ID, &out.ObservedAt, &out.PreviousGil, &out.NewGil, &out.DeltaGil,
 		&out.ObservedBy, &out.Note, &linked,
 	)
+	out.ObservedAt = domain.NormalizeTimestampToLocation(out.ObservedAt, s.location())
 	if linked.Valid {
 		v := linked.Int64
 		out.LinkedTransactionID = &v
@@ -542,6 +589,7 @@ func (s *Store) ListGilDeltas(limit int) ([]domain.GilDelta, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	out := []domain.GilDelta{}
 	for rows.Next() {
 		var d domain.GilDelta
@@ -552,6 +600,7 @@ func (s *Store) ListGilDeltas(limit int) ([]domain.GilDelta, error) {
 		); err != nil {
 			return nil, err
 		}
+		d.ObservedAt = domain.NormalizeTimestampToLocation(d.ObservedAt, loc)
 		if linked.Valid {
 			v := linked.Int64
 			d.LinkedTransactionID = &v
@@ -563,10 +612,7 @@ func (s *Store) ListGilDeltas(limit int) ([]domain.GilDelta, error) {
 
 // SyncSubmarines upserts fleet slots, appends deduplicated voyage loot history, and snapshots consumables.
 func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, now time.Time) (newVoyages int, stockSaved bool, err error) {
-	capturedAt := strings.TrimSpace(req.CapturedAt)
-	if capturedAt == "" {
-		capturedAt = now.UTC().Format(time.RFC3339)
-	}
+	capturedAt := domain.FormatServerTimestamp(req.CapturedAt, now)
 	capturedBy := strings.TrimSpace(req.CapturedBy)
 	if capturedBy == "" {
 		capturedBy = actor
@@ -718,6 +764,7 @@ func (s *Store) ListSubmarines() ([]domain.SubmarineSlot, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	out := []domain.SubmarineSlot{}
 	for rows.Next() {
 		var sub domain.SubmarineSlot
@@ -729,6 +776,7 @@ func (s *Store) ListSubmarines() ([]domain.SubmarineSlot, error) {
 		); err != nil {
 			return nil, err
 		}
+		sub.UpdatedAt = domain.NormalizeTimestampToLocation(sub.UpdatedAt, loc)
 		out = append(out, sub)
 	}
 	return out, rows.Err()
@@ -747,6 +795,7 @@ func (s *Store) LatestStockSnapshot() (*domain.StockSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.CapturedAt = domain.NormalizeTimestampToLocation(st.CapturedAt, s.location())
 	st.TotalMRM = st.ChestMRM + st.BagMRM
 	st.FullRepairsLeft = st.TotalMRM / 24
 	st.TotalCeruleum = st.ChestCeruleum + st.BagCeruleum
@@ -773,6 +822,7 @@ func (s *Store) ListVoyages(limit int) ([]domain.VoyageRecord, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	out := []domain.VoyageRecord{}
 	for rows.Next() {
 		var v domain.VoyageRecord
@@ -782,6 +832,7 @@ func (s *Store) ListVoyages(limit int) ([]domain.VoyageRecord, error) {
 		); err != nil {
 			return nil, err
 		}
+		v.CompletedAt = domain.NormalizeTimestampToLocation(v.CompletedAt, loc)
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
@@ -824,7 +875,7 @@ func (s *Store) CreateAPIKey(label, scope string, now time.Time) (rec domain.API
 	if err != nil {
 		return rec, "", err
 	}
-	createdAt := now.UTC().Format(time.RFC3339)
+	createdAt := now.Format(time.RFC3339)
 	res, err := s.sql.Exec(`
 		INSERT INTO api_keys (label, scope, key_prefix, key_hash, created_at)
 		VALUES (?, ?, ?, ?, ?)
@@ -859,7 +910,7 @@ func (s *Store) AuthenticateAPIKey(plaintext string, now time.Time) (*domain.API
 	if rec.RevokedAt != "" {
 		return nil, errors.New("api key revoked")
 	}
-	_, _ = s.sql.Exec(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`, now.UTC().Format(time.RFC3339), rec.ID)
+	_, _ = s.sql.Exec(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`, now.Format(time.RFC3339), rec.ID)
 	return &rec, nil
 }
 
@@ -874,12 +925,16 @@ func (s *Store) ListAPIKeys() ([]domain.APIKeyRecord, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	out := []domain.APIKeyRecord{}
 	for rows.Next() {
 		var r domain.APIKeyRecord
 		if err := rows.Scan(&r.ID, &r.Label, &r.Scope, &r.KeyPrefix, &r.LastUsedAt, &r.CreatedAt, &r.RevokedAt); err != nil {
 			return nil, err
 		}
+		r.LastUsedAt = domain.NormalizeTimestampToLocation(r.LastUsedAt, loc)
+		r.CreatedAt = domain.NormalizeTimestampToLocation(r.CreatedAt, loc)
+		r.RevokedAt = domain.NormalizeTimestampToLocation(r.RevokedAt, loc)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -887,7 +942,7 @@ func (s *Store) ListAPIKeys() ([]domain.APIKeyRecord, error) {
 
 // RevokeAPIKey marks an API key revoked.
 func (s *Store) RevokeAPIKey(id int64, now time.Time) error {
-	res, err := s.sql.Exec(`UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at = ''`, now.UTC().Format(time.RFC3339), id)
+	res, err := s.sql.Exec(`UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at = ''`, now.Format(time.RFC3339), id)
 	if err != nil {
 		return err
 	}
@@ -909,6 +964,7 @@ func (s *Store) ListWebhooks() ([]domain.WebhookEndpoint, error) {
 	}
 	defer rows.Close()
 
+	loc := s.location()
 	out := []domain.WebhookEndpoint{}
 	for rows.Next() {
 		var w domain.WebhookEndpoint
@@ -921,17 +977,21 @@ func (s *Store) ListWebhooks() ([]domain.WebhookEndpoint, error) {
 		w.NotifyOnTx = nt != 0
 		w.NotifyOnDelta = nd != 0
 		w.NotifyOnSubReturn = ns != 0
+		w.CreatedAt = domain.NormalizeTimestampToLocation(w.CreatedAt, loc)
 		out = append(out, w)
 	}
 	return out, rows.Err()
 }
 
-// CreateWebhook inserts a Discord webhook endpoint.
+// CreateWebhook inserts a Discord webhook endpoint after strict URL validation.
 func (s *Store) CreateWebhook(name, rawURL string, onAudit, onTx, onDelta bool, minDelta int64, onSub bool, now time.Time) (domain.WebhookEndpoint, error) {
 	cleanName := strings.TrimSpace(name)
 	cleanURL := strings.TrimSpace(rawURL)
-	if cleanName == "" || !strings.HasPrefix(cleanURL, "https://") {
-		return domain.WebhookEndpoint{}, errors.New("name and https:// webhook url are required")
+	if cleanName == "" || len([]rune(cleanName)) > 80 {
+		return domain.WebhookEndpoint{}, errors.New("webhook name is required (max 80 chars)")
+	}
+	if err := domain.ValidateDiscordWebhookURL(cleanURL); err != nil {
+		return domain.WebhookEndpoint{}, err
 	}
 	boolInt := func(b bool) int {
 		if b {
@@ -939,7 +999,7 @@ func (s *Store) CreateWebhook(name, rawURL string, onAudit, onTx, onDelta bool, 
 		}
 		return 0
 	}
-	createdAt := now.UTC().Format(time.RFC3339)
+	createdAt := now.Format(time.RFC3339)
 	res, err := s.sql.Exec(`
 		INSERT INTO webhook_endpoints (name, url, notify_on_audit, notify_on_tx, notify_on_delta, min_delta_gil, notify_on_sub_return, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)

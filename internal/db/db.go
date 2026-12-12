@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -12,6 +13,21 @@ import (
 // Store wraps the embedded SQLite database handle.
 type Store struct {
 	sql *sql.DB
+	loc *time.Location
+}
+
+// SetLocation configures the timezone used to format timestamps read from the database.
+func (s *Store) SetLocation(loc *time.Location) {
+	if s != nil {
+		s.loc = loc
+	}
+}
+
+func (s *Store) location() *time.Location {
+	if s != nil && s.loc != nil {
+		return s.loc
+	}
+	return time.Local
 }
 
 // Open opens (or creates) a SQLite database in WAL mode and runs schema migrations.

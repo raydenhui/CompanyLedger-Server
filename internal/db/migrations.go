@@ -163,6 +163,25 @@ CREATE TABLE IF NOT EXISTS webhook_endpoints (
 );
 `,
 	},
+	{
+		version: 2,
+		sql: `
+CREATE TABLE IF NOT EXISTS users (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	password_hash TEXT NOT NULL,
+	character_name TEXT NOT NULL DEFAULT '',
+	role TEXT NOT NULL DEFAULT 'member',
+	is_active INTEGER NOT NULL DEFAULT 1,
+	session_version INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	last_login_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_character_name ON users(character_name COLLATE NOCASE);
+`,
+	},
 }
 
 func (s *Store) migrate() error {
@@ -195,7 +214,7 @@ func (s *Store) migrate() error {
 		if _, err := tx.Exec(
 			`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
 			m.version,
-			time.Now().UTC().Format(time.RFC3339),
+			time.Now().Format(time.RFC3339),
 		); err != nil {
 			_ = tx.Rollback()
 			return err

@@ -212,7 +212,7 @@ func coalesceDate(primary, secondary string, now time.Time) string {
 	if secondary != "" {
 		return secondary
 	}
-	return now.UTC().Format("2006-01-02")
+	return now.Format("2006-01-02")
 }
 
 func parseFlexibleGil(raw string) (int64, error) {
@@ -263,6 +263,18 @@ func parseNoInterestDays(raw string) int {
 	}
 }
 
+// sanitizeCSVCell neutralizes spreadsheet formula injection in exported text columns.
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	}
+	return s
+}
+
 // WriteLedgerCSV writes unified ledger transactions as UTF-8 CSV.
 func WriteLedgerCSV(w io.Writer, orderedTxs []Transaction) error {
 	cw := csv.NewWriter(w)
@@ -279,17 +291,17 @@ func WriteLedgerCSV(w io.Writer, orderedTxs []Transaction) error {
 			strconv.FormatInt(tx.ID, 10),
 			tx.TxDate,
 			tx.Kind,
-			tx.Category,
+			sanitizeCSVCell(tx.Category),
 			tx.Scope,
-			tx.MemberName,
+			sanitizeCSVCell(tx.MemberName),
 			strconv.FormatInt(tx.AmountGil, 10),
 			strconv.FormatInt(tx.ChestFlowGil, 10),
 			strconv.FormatInt(tx.AssetImpactGil, 10),
 			strconv.FormatInt(tx.ChestBalance, 10),
 			strconv.Itoa(tx.NoInterestDays),
-			tx.Details,
-			tx.Source,
-			tx.CreatedBy,
+			sanitizeCSVCell(tx.Details),
+			sanitizeCSVCell(tx.Source),
+			sanitizeCSVCell(tx.CreatedBy),
 			tx.CreatedAt,
 		}
 		if err := cw.Write(rec); err != nil {

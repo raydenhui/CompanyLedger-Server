@@ -21,6 +21,7 @@ type Server struct {
 	staticFS      fs.FS
 	mux           *http.ServeMux
 	nowFn         func() time.Time
+	authLimiter   *rateLimiter
 }
 
 // New creates a configured HTTP handler for CompanyLedger-Server.
@@ -33,18 +34,19 @@ func New(cfg config.Config, store *db.Store, dispatcher *webhook.Dispatcher, ses
 		staticFS:      web.StaticFS(),
 		mux:           http.NewServeMux(),
 		nowFn:         time.Now,
+		authLimiter:   newRateLimiter(10, time.Minute, 4096),
 	}
 	s.registerRoutes()
 	return s
 }
 
 func (s *Server) now() time.Time {
-	return s.nowFn().UTC()
+	return s.nowFn()
 }
 
 // Handler returns the wrapped root HTTP handler.
 func (s *Server) Handler() http.Handler {
-	return securityAndGzipMiddleware(s.mux)
+	return s.securityMiddleware(s.mux)
 }
 
 func (s *Server) registerRoutes() {
@@ -55,28 +57,38 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	m.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
 	m.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	m.HandleFunc("POST /api/v1/auth/register", s.handleAuthRegister)
 	m.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
+	m.HandleFunc("PUT /api/v1/auth/profile", s.require(capSessionUser, s.handleUpdateProfile))
+	m.HandleFunc("POST /api/v1/auth/password", s.require(capSessionUser, s.handleChangePassword))
 	m.HandleFunc("GET /api/v1/auth/discord/login", s.handleDiscordLogin)
 	m.HandleFunc("GET /api/v1/auth/discord/callback", s.handleDiscordCallback)
 
-	// Settings, API keys, webhooks
-	m.HandleFunc("GET /api/v1/settings", s.require(capOfficerAdmin, s.handleGetSettings))
-	m.HandleFunc("PUT /api/v1/settings", s.require(capOfficerAdmin, s.handleUpdateSettings))
-	m.HandleFunc("GET /api/v1/api-keys", s.require(capOfficerAdmin, s.handleListAPIKeys))
-	m.HandleFunc("POST /api/v1/api-keys", s.require(capOfficerAdmin, s.handleCreateAPIKey))
-	m.HandleFunc("DELETE /api/v1/api-keys/{id}", s.require(capOfficerAdmin, s.handleRevokeAPIKey))
-	m.HandleFunc("GET /api/v1/webhooks", s.require(capOfficerAdmin, s.handleListWebhooks))
-	m.HandleFunc("POST /api/v1/webhooks", s.require(capOfficerAdmin, s.handleCreateWebhook))
-	m.HandleFunc("DELETE /api/v1/webhooks/{id}", s.require(capOfficerAdmin, s.handleDeleteWebhook))
+	// Admin settings, player accounts, invite code, API keys, webhooks
+	m.HandleFunc("GET /api/v1/settings", s.require(capAdminOnly, s.handleGetSettings))
+	m.HandleFunc("PUT /api/v1/settings", s.require(capAdminOnly, s.handleUpdateSettings))
+	m.HandleFunc("GET /api/v1/users", s.require(capAdminOnly, s.handleListUsers))
+	m.HandleFunc("POST /api/v1/users", s.require(capAdminOnly, s.handleCreateUser))
+	m.HandleFunc("PUT /api/v1/users/{id}", s.require(capAdminOnly, s.handleUpdateUser))
+	m.HandleFunc("DELETE /api/v1/users/{id}", s.require(capAdminOnly, s.handleDeleteUser))
+	m.HandleFunc("GET /api/v1/invite-code", s.require(capAdminOnly, s.handleGetInviteCode))
+	m.HandleFunc("POST /api/v1/invite-code/rotate", s.require(capAdminOnly, s.handleRotateInviteCode))
+	m.HandleFunc("DELETE /api/v1/invite-code", s.require(capAdminOnly, s.handleDisableInviteCode))
+	m.HandleFunc("GET /api/v1/api-keys", s.require(capAdminOnly, s.handleListAPIKeys))
+	m.HandleFunc("POST /api/v1/api-keys", s.require(capAdminOnly, s.handleCreateAPIKey))
+	m.HandleFunc("DELETE /api/v1/api-keys/{id}", s.require(capAdminOnly, s.handleRevokeAPIKey))
+	m.HandleFunc("GET /api/v1/webhooks", s.require(capAdminOnly, s.handleListWebhooks))
+	m.HandleFunc("POST /api/v1/webhooks", s.require(capAdminOnly, s.handleCreateWebhook))
+	m.HandleFunc("DELETE /api/v1/webhooks/{id}", s.require(capAdminOnly, s.handleDeleteWebhook))
 
 	// Overview, members, transactions
 	m.HandleFunc("GET /api/v1/overview", s.require(capRead, s.handleOverview))
 	m.HandleFunc("GET /api/v1/members", s.require(capRead, s.handleListMembers))
-	m.HandleFunc("POST /api/v1/members", s.require(capOfficerAdmin, s.handleUpsertMember))
-	m.HandleFunc("DELETE /api/v1/members/{id}", s.require(capOfficerAdmin, s.handleDeleteMember))
+	m.HandleFunc("POST /api/v1/members", s.require(capOfficerWrite, s.handleUpsertMember))
+	m.HandleFunc("DELETE /api/v1/members/{id}", s.require(capOfficerWrite, s.handleDeleteMember))
 	m.HandleFunc("GET /api/v1/transactions", s.require(capRead, s.handleListTransactions))
 	m.HandleFunc("POST /api/v1/transactions", s.require(capLedgerWrite, s.handleCreateTransaction))
-	m.HandleFunc("DELETE /api/v1/transactions/{id}", s.require(capOfficerAdmin, s.handleDeleteTransaction))
+	m.HandleFunc("DELETE /api/v1/transactions/{id}", s.require(capOfficerWrite, s.handleDeleteTransaction))
 
 	// Audits, Gil deltas, submarines, voyages
 	m.HandleFunc("GET /api/v1/audits", s.require(capRead, s.handleListAudits))
@@ -88,7 +100,7 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("GET /api/v1/voyages", s.require(capRead, s.handleListVoyages))
 
 	// CSV import / export
-	m.HandleFunc("POST /api/v1/import/csv", s.require(capOfficerAdmin, s.handleImportCSV))
+	m.HandleFunc("POST /api/v1/import/csv", s.require(capAdminOnly, s.handleImportCSV))
 	m.HandleFunc("GET /api/v1/export/transactions.csv", s.require(capRead, s.handleExportCSV))
 
 	// Embedded Web UI static assets & SPA fallback

@@ -55,9 +55,21 @@ func (s *Server) handleUpsertMember(w http.ResponseWriter, r *http.Request) {
 		Role          string `json:"role"`
 		IsActive      *bool  `json:"is_active"`
 	}
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
 		return
+	}
+	authCtx := getAuth(r)
+	cleanRole := strings.ToLower(strings.TrimSpace(req.Role))
+	if authCtx.Role == "officer" {
+		if cleanRole == "admin" {
+			writeError(w, http.StatusForbidden, "only admin can assign admin role")
+			return
+		}
+		if existing, gerr := s.store.GetMemberByName(req.CharacterName); gerr == nil && existing != nil && existing.Role == "admin" {
+			writeError(w, http.StatusForbidden, "only admin can modify an admin member")
+			return
+		}
 	}
 	active := true
 	if req.IsActive != nil {
@@ -75,6 +87,20 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	target, err := s.store.GetMemberByID(id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "member not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load member")
+		return
+	}
+	authCtx := getAuth(r)
+	if authCtx.Role == "officer" && target.Role == "admin" {
+		writeError(w, http.StatusForbidden, "only admin can delete an admin member")
 		return
 	}
 	if err := s.store.DeleteMember(id); err != nil {
@@ -158,8 +184,8 @@ func (s *Server) handleListTransactions(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
 	var req domain.TransactionCreateRequest
-	if err := decodeJSON(r, &req, 256<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 256<<10); err != nil {
+		writeError(w, status, err.Error())
 		return
 	}
 	authCtx := getAuth(r)

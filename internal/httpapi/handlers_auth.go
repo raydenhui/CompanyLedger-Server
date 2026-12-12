@@ -1,16 +1,31 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/raydenhui/CompanyLedger-Server/internal/db"
 	"github.com/raydenhui/CompanyLedger-Server/internal/domain"
 )
+
+func formatServerTZ(now time.Time) string {
+	zone, _ := now.Zone()
+	offset := now.Format("-07:00")
+	if zone == "" {
+		return "UTC" + offset
+	}
+	return zone + " (" + offset + ")"
+}
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	dbStatus := "ok"
@@ -19,10 +34,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		dbStatus = "error"
 		code = http.StatusServiceUnavailable
 	}
-	writeJSON(w, code, map[string]string{
-		"status":  dbStatus,
-		"version": s.cfg.Version,
-		"db":      dbStatus,
+	now := s.now()
+	writeJSON(w, code, map[string]any{
+		"status":           dbStatus,
+		"version":          s.cfg.Version,
+		"db":               dbStatus,
+		"server_time":      now.Format(time.RFC3339),
+		"server_time_unix": now.Unix(),
 	})
 }
 
@@ -37,10 +55,16 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read settings")
 		return
 	}
+	inviteCode, err := s.store.GetInviteCode()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read registration settings")
+		return
+	}
 	authCtx, err := s.authenticateRequest(r)
 	if err != nil {
 		authCtx = AuthContext{}
 	}
+	now := s.now()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated":         authCtx.Authenticated,
@@ -48,14 +72,25 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"role":                  authCtx.Role,
 		"auth_type":             authCtx.AuthType,
 		"user":                  authCtx.Name,
+		"user_id":               authCtx.UserID,
+		"username":              authCtx.Username,
+		"character_name":        authCtx.CharacterName,
 		"fc_name":               settings.FCName,
 		"world":                 settings.World,
 		"discord_oauth_enabled": s.cfg.DiscordEnabled(),
 		"public_readonly":       settings.PublicReadOnly,
+		"registration_enabled":  inviteCode != "",
+		"server_time":           now.Format(time.RFC3339),
+		"server_time_unix":      now.Unix(),
+		"server_tz":             formatServerTZ(now),
 	})
 }
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	if ok, retry := s.authLimiter.Allow("setup:"+extractClientIP(r), s.now()); !ok {
+		writeRateLimitError(w, retry)
+		return
+	}
 	existing, err := s.store.GetAdminPasswordHash()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")
@@ -71,8 +106,13 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		FCName   string `json:"fc_name"`
 		World    string `json:"world"`
 	}
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.FCName)) > 80 ||
+		utf8.RuneCountInString(strings.TrimSpace(req.World)) > 80 {
+		writeError(w, http.StatusBadRequest, "fc_name and world must be at most 80 characters")
 		return
 	}
 	hash, err := domain.HashPassword(req.Password)
@@ -94,11 +134,21 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		cur, _ = s.store.UpdateSettings(cur)
 	}
+	charName, adminVer, err := s.store.GetAdminProfile()
+	if err != nil {
+		adminVer = 1
+	}
+	display := "Admin"
+	if charName != "" {
+		display = charName
+	}
 
 	if err := s.setSessionCookie(w, r, domain.SessionClaims{
-		Subject: "admin",
-		Role:    "admin",
-		Name:    "Admin",
+		Subject:      "admin",
+		Username:     "admin",
+		Role:         "admin",
+		Name:         display,
+		TokenVersion: adminVer,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "session signing error")
 		return
@@ -111,6 +161,10 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if ok, retry := s.authLimiter.Allow("login:"+extractClientIP(r), s.now()); !ok {
+		writeRateLimitError(w, retry)
+		return
+	}
 	hash, err := s.store.GetAdminPasswordHash()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "database error")
@@ -121,25 +175,333 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
 		return
 	}
-	if !domain.VerifyPassword(hash, req.Password) {
-		writeError(w, http.StatusUnauthorized, "invalid password")
+
+	uname := strings.TrimSpace(req.Username)
+	if uname == "" || strings.EqualFold(uname, "admin") {
+		if !domain.VerifyPassword(hash, req.Password) {
+			writeError(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		charName, adminVer, err := s.store.GetAdminProfile()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load admin profile")
+			return
+		}
+		display := "Admin"
+		if charName != "" {
+			display = charName
+		}
+		if err := s.setSessionCookie(w, r, domain.SessionClaims{
+			Subject:      "admin",
+			Username:     "admin",
+			Role:         "admin",
+			Name:         display,
+			TokenVersion: adminVer,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "session error")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"role":           "admin",
+			"user":           display,
+			"username":       "admin",
+			"character_name": charName,
+		})
 		return
+	}
+
+	user, err := s.store.FindUserByUsername(uname)
+	if err != nil {
+		domain.DummyPasswordVerify(req.Password)
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	if !user.IsActive || !domain.VerifyPassword(user.PasswordHash, req.Password) {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+
+	_ = s.store.UpdateUserLogin(user.ID, s.now())
+	display := user.Username
+	if user.CharacterName != "" {
+		display = user.CharacterName
 	}
 	if err := s.setSessionCookie(w, r, domain.SessionClaims{
-		Subject: "admin",
-		Role:    "admin",
-		Name:    "Admin",
+		Subject:      fmt.Sprintf("user:%d", user.ID),
+		UserID:       user.ID,
+		Username:     user.Username,
+		Role:         user.Role,
+		Name:         display,
+		TokenVersion: user.SessionVersion,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "session error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "role": "admin", "user": "Admin"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"role":           user.Role,
+		"user":           display,
+		"username":       user.Username,
+		"character_name": user.CharacterName,
+	})
+}
+
+func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
+	if ok, retry := s.authLimiter.Allow("register:"+extractClientIP(r), s.now()); !ok {
+		writeRateLimitError(w, retry)
+		return
+	}
+	var req struct {
+		InviteCode    string `json:"invite_code"`
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		CharacterName string `json:"character_name"`
+	}
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+
+	expectedCode, err := s.store.GetInviteCode()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to verify invite code")
+		return
+	}
+	if expectedCode == "" {
+		writeError(w, http.StatusForbidden, "player registration is currently disabled")
+		return
+	}
+	gotSum := sha256.Sum256([]byte(strings.TrimSpace(req.InviteCode)))
+	expSum := sha256.Sum256([]byte(expectedCode))
+	if subtle.ConstantTimeCompare(gotSum[:], expSum[:]) != 1 {
+		writeError(w, http.StatusForbidden, "invalid invite code")
+		return
+	}
+
+	if _, err := domain.ValidateCharacterName(req.CharacterName, true); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	hash, err := domain.HashPassword(req.Password)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Self-registration strictly assigns "member" regardless of any payload fields.
+	user, err := s.store.CreateUser(req.Username, hash, req.CharacterName, "member", s.now())
+	if err != nil {
+		if errors.Is(err, db.ErrConflict) {
+			writeError(w, http.StatusConflict, "username is already taken")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	display := user.CharacterName
+	if display == "" {
+		display = user.Username
+	}
+	if err := s.setSessionCookie(w, r, domain.SessionClaims{
+		Subject:      fmt.Sprintf("user:%d", user.ID),
+		UserID:       user.ID,
+		Username:     user.Username,
+		Role:         user.Role,
+		Name:         display,
+		TokenVersion: user.SessionVersion,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "session error")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":   true,
+		"user": user,
+	})
+}
+
+func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username      string `json:"username"`
+		CharacterName string `json:"character_name"`
+	}
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+
+	authCtx := getAuth(r)
+	if authCtx.Subject == "admin" {
+		if u := strings.TrimSpace(req.Username); u != "" && !strings.EqualFold(u, "admin") {
+			writeError(w, http.StatusBadRequest, "built-in admin username cannot be changed")
+			return
+		}
+		if err := s.store.UpdateAdminCharacterName(req.CharacterName, s.now()); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		charName, adminVer, err := s.store.GetAdminProfile()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load updated profile")
+			return
+		}
+		display := "Admin"
+		if charName != "" {
+			display = charName
+		}
+		if err := s.setSessionCookie(w, r, domain.SessionClaims{
+			Subject:      "admin",
+			Username:     "admin",
+			Role:         "admin",
+			Name:         display,
+			TokenVersion: adminVer,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "session error")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"username":       "admin",
+			"character_name": charName,
+			"user":           display,
+			"role":           "admin",
+		})
+		return
+	}
+
+	if authCtx.UserID <= 0 {
+		writeError(w, http.StatusBadRequest, "profile updates are only supported for local accounts")
+		return
+	}
+
+	nextUsername := strings.TrimSpace(req.Username)
+	if nextUsername == "" {
+		nextUsername = authCtx.Username
+	}
+	updated, err := s.store.UpdateUserSelfProfile(authCtx.UserID, nextUsername, req.CharacterName, s.now())
+	if err != nil {
+		if errors.Is(err, db.ErrConflict) {
+			writeError(w, http.StatusConflict, "username is already taken")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	display := updated.Username
+	if updated.CharacterName != "" {
+		display = updated.CharacterName
+	}
+	if err := s.setSessionCookie(w, r, domain.SessionClaims{
+		Subject:      fmt.Sprintf("user:%d", updated.ID),
+		UserID:       updated.ID,
+		Username:     updated.Username,
+		Role:         updated.Role,
+		Name:         display,
+		TokenVersion: updated.SessionVersion,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "session error")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"username":       updated.Username,
+		"character_name": updated.CharacterName,
+		"user":           display,
+		"role":           updated.Role,
+	})
+}
+
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	if ok, retry := s.authLimiter.Allow("pw:"+extractClientIP(r), s.now()); !ok {
+		writeRateLimitError(w, retry)
+		return
+	}
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+
+	authCtx := getAuth(r)
+	if authCtx.Subject == "admin" {
+		hash, err := s.store.GetAdminPasswordHash()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "database error")
+			return
+		}
+		if !domain.VerifyPassword(hash, req.CurrentPassword) {
+			writeError(w, http.StatusUnauthorized, "current password is incorrect")
+			return
+		}
+		newHash, err := domain.HashPassword(req.NewPassword)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.store.SetAdminPasswordHash(newHash); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update password")
+			return
+		}
+		newVer, err := s.store.BumpAdminSessionVersion()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to rotate session version")
+			return
+		}
+		_ = s.setSessionCookie(w, r, domain.SessionClaims{
+			Subject:      "admin",
+			Username:     "admin",
+			Role:         "admin",
+			Name:         authCtx.Name,
+			TokenVersion: newVer,
+		})
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	if authCtx.UserID <= 0 {
+		writeError(w, http.StatusBadRequest, "password changes are only supported for local accounts")
+		return
+	}
+
+	user, err := s.store.FindUserByID(authCtx.UserID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "account not found")
+		return
+	}
+	if !domain.VerifyPassword(user.PasswordHash, req.CurrentPassword) {
+		writeError(w, http.StatusUnauthorized, "current password is incorrect")
+		return
+	}
+	newHash, err := domain.HashPassword(req.NewPassword)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	newVer, err := s.store.UpdateUserPassword(user.ID, newHash, s.now())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update password")
+		return
+	}
+	_ = s.setSessionCookie(w, r, domain.SessionClaims{
+		Subject:      fmt.Sprintf("user:%d", user.ID),
+		UserID:       user.ID,
+		Username:     user.Username,
+		Role:         user.Role,
+		Name:         authCtx.Name,
+		TokenVersion: newVer,
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +511,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   s.isHTTPS(r),
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -159,7 +521,7 @@ func (s *Server) discordRedirectURI(r *http.Request) string {
 	base := s.cfg.BaseURL
 	if base == "" {
 		scheme := "http"
-		if isHTTPS(r) {
+		if s.isHTTPS(r) {
 			scheme = "https"
 		}
 		base = scheme + "://" + r.Host
@@ -183,7 +545,7 @@ func (s *Server) handleDiscordLogin(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isHTTPS(r),
+		Secure:   s.isHTTPS(r),
 		MaxAge:   300,
 	})
 	params := url.Values{
@@ -201,8 +563,24 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "discord oauth2 is not configured")
 		return
 	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "cl_oauth_state",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isHTTPS(r),
+		MaxAge:   -1,
+	})
 	stateCookie, err := r.Cookie("cl_oauth_state")
-	if err != nil || stateCookie.Value == "" || stateCookie.Value != r.URL.Query().Get("state") {
+	gotState := r.URL.Query().Get("state")
+	if err != nil || stateCookie.Value == "" || gotState == "" {
+		writeError(w, http.StatusBadRequest, "invalid oauth state")
+		return
+	}
+	cSum := sha256.Sum256([]byte(stateCookie.Value))
+	gSum := sha256.Sum256([]byte(gotState))
+	if subtle.ConstantTimeCompare(cSum[:], gSum[:]) != 1 {
 		writeError(w, http.StatusBadRequest, "invalid oauth state")
 		return
 	}
@@ -234,7 +612,7 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil || tok.AccessToken == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tok); err != nil || tok.AccessToken == "" {
 		writeError(w, http.StatusBadGateway, "invalid discord token response")
 		return
 	}
@@ -247,13 +625,17 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uresp.Body.Close()
+	if uresp.StatusCode >= 400 {
+		writeError(w, http.StatusUnauthorized, "failed to fetch discord profile")
+		return
+	}
 
 	var du struct {
 		ID         string `json:"id"`
 		Username   string `json:"username"`
 		GlobalName string `json:"global_name"`
 	}
-	if err := json.NewDecoder(uresp.Body).Decode(&du); err != nil || du.ID == "" {
+	if err := json.NewDecoder(io.LimitReader(uresp.Body, 1<<20)).Decode(&du); err != nil || du.ID == "" {
 		writeError(w, http.StatusBadGateway, "invalid discord profile")
 		return
 	}
@@ -297,8 +679,13 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var in domain.FCSettings
-	if err := decodeJSON(r, &in, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &in, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(in.FCName)) > 80 ||
+		utf8.RuneCountInString(strings.TrimSpace(in.World)) > 80 {
+		writeError(w, http.StatusBadRequest, "fc_name and world must be at most 80 characters")
 		return
 	}
 	updated, err := s.store.UpdateSettings(in)
@@ -323,8 +710,12 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		Label string `json:"label"`
 		Scope string `json:"scope"`
 	}
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.Label)) > 80 {
+		writeError(w, http.StatusBadRequest, "label must be at most 80 characters")
 		return
 	}
 	rec, plaintext, err := s.store.CreateAPIKey(req.Label, req.Scope, s.now())
@@ -370,8 +761,8 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		MinDeltaGil       int64  `json:"min_delta_gil"`
 		NotifyOnSubReturn bool   `json:"notify_on_sub_return"`
 	}
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
 		return
 	}
 	ep, err := s.store.CreateWebhook(req.Name, req.URL, req.NotifyOnAudit, req.NotifyOnTx, req.NotifyOnDelta, req.MinDeltaGil, req.NotifyOnSubReturn, s.now())
