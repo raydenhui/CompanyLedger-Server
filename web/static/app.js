@@ -236,7 +236,7 @@
     $("app-shell").hidden = true;
     $("auth-screen").hidden = false;
     $("setup-form").hidden = !me.setup_required;
-    $("auth-tabs").hidden = Boolean(me.setup_required);
+    $("auth-tabs").hidden = Boolean(me.setup_required) || !me.registration_enabled;
     $("tab-register").hidden = !me.registration_enabled;
     $("discord-login-btn").hidden = !me.discord_oauth_enabled;
     if (me.setup_required) {

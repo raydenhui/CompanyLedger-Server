@@ -19,6 +19,8 @@ type Server struct {
 	dispatcher    *webhook.Dispatcher
 	sessionSecret string
 	staticFS      fs.FS
+	assetHash     string
+	indexHTML     []byte
 	mux           *http.ServeMux
 	nowFn         func() time.Time
 	authLimiter   *rateLimiter
@@ -26,12 +28,27 @@ type Server struct {
 
 // New creates a configured HTTP handler for CompanyLedger-Server.
 func New(cfg config.Config, store *db.Store, dispatcher *webhook.Dispatcher, sessionSecret string) *Server {
+	staticFS := web.StaticFS()
+	hash := web.AssetHash()
+	var indexBytes []byte
+	if raw, err := fs.ReadFile(staticFS, "index.html"); err == nil {
+		rewritten := strings.NewReplacer(
+			`href="/styles.css"`, `href="/styles.css?v=`+hash+`"`,
+			`src="/i18n.js"`, `src="/i18n.js?v=`+hash+`"`,
+			`src="/charts.js"`, `src="/charts.js?v=`+hash+`"`,
+			`src="/app.js"`, `src="/app.js?v=`+hash+`"`,
+		).Replace(string(raw))
+		indexBytes = []byte(rewritten)
+	}
+
 	s := &Server{
 		cfg:           cfg,
 		store:         store,
 		dispatcher:    dispatcher,
 		sessionSecret: sessionSecret,
-		staticFS:      web.StaticFS(),
+		staticFS:      staticFS,
+		assetHash:     hash,
+		indexHTML:     indexBytes,
 		mux:           http.NewServeMux(),
 		nowFn:         time.Now,
 		authLimiter:   newRateLimiter(10, time.Minute, 4096),
@@ -111,18 +128,27 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
-			w.Header().Set("Cache-Control", "no-cache")
-			data, err := fs.ReadFile(s.staticFS, "index.html")
-			if err != nil {
-				http.Error(w, "ui missing", http.StatusInternalServerError)
-				return
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Pragma", "no-cache")
+			data := s.indexHTML
+			if len(data) == 0 {
+				var err error
+				data, err = fs.ReadFile(s.staticFS, "index.html")
+				if err != nil {
+					http.Error(w, "ui missing", http.StatusInternalServerError)
+					return
+				}
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(data)
 			return
 		}
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		if s.assetHash != "" && r.URL.Query().Get("v") == s.assetHash {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+		}
 		fileServer.ServeHTTP(w, r)
 	})
 }
