@@ -14,6 +14,7 @@ import (
 	"github.com/raydenhui/CompanyLedger-Server/internal/db"
 	"github.com/raydenhui/CompanyLedger-Server/internal/domain"
 	"github.com/raydenhui/CompanyLedger-Server/internal/webhook"
+	"github.com/raydenhui/CompanyLedger-Server/web"
 )
 
 func newTestServer(t *testing.T) (*Server, *db.Store) {
@@ -235,5 +236,50 @@ func TestFailClosedAuthSetupAndEndToEndFlow(t *testing.T) {
 	}, cookies, "")
 	if whRes.Code != http.StatusCreated || strings.Contains(whRes.Body.String(), "secret-token-9999") {
 		t.Fatalf("webhook response leaked secret or failed: %d %s", whRes.Code, whRes.Body.String())
+	}
+}
+
+func TestStaticAssetCacheBustingHeaders(t *testing.T) {
+	srv, _ := newTestServer(t)
+	h := srv.Handler()
+
+	hash := web.AssetHash()
+	if len(hash) != 12 {
+		t.Fatalf("AssetHash length = %d, want 12 (%q)", len(hash), hash)
+	}
+
+	root := doReq(t, h, http.MethodGet, "/", nil, nil, "")
+	if root.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", root.Code)
+	}
+	if cc := root.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("GET / Cache-Control = %q, want no-store", cc)
+	}
+	html := root.Body.String()
+	for _, ref := range []string{
+		`href="/styles.css?v=` + hash + `"`,
+		`src="/i18n.js?v=` + hash + `"`,
+		`src="/charts.js?v=` + hash + `"`,
+		`src="/app.js?v=` + hash + `"`,
+	} {
+		if !strings.Contains(html, ref) {
+			t.Errorf("GET / HTML missing cache-busted reference %s", ref)
+		}
+	}
+
+	versioned := doReq(t, h, http.MethodGet, "/i18n.js?v="+hash, nil, nil, "")
+	if versioned.Code != http.StatusOK {
+		t.Fatalf("GET /i18n.js?v=%s = %d", hash, versioned.Code)
+	}
+	if cc := versioned.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Errorf("versioned asset Cache-Control = %q, want immutable", cc)
+	}
+
+	unversioned := doReq(t, h, http.MethodGet, "/i18n.js", nil, nil, "")
+	if unversioned.Code != http.StatusOK {
+		t.Fatalf("GET /i18n.js = %d", unversioned.Code)
+	}
+	if cc := unversioned.Header().Get("Cache-Control"); cc != "no-cache, must-revalidate" {
+		t.Errorf("unversioned asset Cache-Control = %q, want no-cache, must-revalidate", cc)
 	}
 }
