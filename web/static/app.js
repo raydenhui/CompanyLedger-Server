@@ -24,7 +24,91 @@
     settings: null,
     apiKeys: [],
     webhooks: [],
+    users: [],
+    inviteCode: "",
+    inviteEnabled: false,
+    clockOffsetSec: 0,
   };
+
+  function syncClockOffset(serverUnix) {
+    if (Number.isFinite(serverUnix) && serverUnix > 0) {
+      state.clockOffsetSec = Math.round(serverUnix - Date.now() / 1000);
+    }
+  }
+
+  function localTodayISO(d = new Date()) {
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) {
+      d = new Date();
+    }
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function getBrowserTimeZone() {
+    let tz = "Local";
+    try {
+      tz = Intl.DateTimeFormat().resolvedOptions().timeZone || tz;
+    } catch {
+      // Fallback to UTC offset label only.
+    }
+    const offsetMin = -new Date().getTimezoneOffset();
+    const sign = offsetMin >= 0 ? "+" : "-";
+    const abs = Math.abs(offsetMin);
+    const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+    const mm = String(abs % 60).padStart(2, "0");
+    return `${tz} (UTC${sign}${hh}:${mm})`;
+  }
+
+  function fmtDateTime(isoStr) {
+    if (!isoStr) return "-";
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return isoStr;
+    try {
+      const locale = i18n.getLang?.() || undefined;
+      return new Intl.DateTimeFormat(locale, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(d);
+    } catch {
+      return d.toLocaleString();
+    }
+  }
+
+  function fmtUnixDateTime(unixSec) {
+    if (!Number.isFinite(unixSec) || unixSec <= 0) return "-";
+    return fmtDateTime(new Date(unixSec * 1000).toISOString());
+  }
+
+  async function copyText(val, okKey, failKey) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(val);
+        toast(t(okKey));
+        return;
+      }
+    } catch {
+      // Fall through to execCommand fallback on plain HTTP origins.
+    }
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.className = "visually-hidden";
+    document.body.append(ta);
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } finally {
+      ta.remove();
+    }
+    toast(ok ? t(okKey) : t(failKey), ok ? "ok" : "error");
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -122,10 +206,46 @@
 
   function applyRoleVisibility() {
     const me = state.me;
-    const isSessionAdmin = me && me.authenticated && (me.role === "admin" || me.role === "officer");
-    document.querySelectorAll(".admin-only, .writer-only").forEach((el) => {
-      el.hidden = !isSessionAdmin;
+    const isAuth = Boolean(me && me.authenticated);
+    const isAdmin = isAuth && me.role === "admin";
+    const isWriter = isAuth && (me.role === "admin" || me.role === "officer");
+    document.querySelectorAll(".admin-only").forEach((el) => {
+      el.hidden = !isAdmin;
     });
+    document.querySelectorAll(".writer-only").forEach((el) => {
+      el.hidden = !isWriter;
+    });
+    document.querySelectorAll(".auth-only").forEach((el) => {
+      el.hidden = !isAuth;
+    });
+  }
+
+  function setAuthTab(tab) {
+    const showReg = tab === "register" && Boolean(state.me?.registration_enabled);
+    $("tab-login").classList.toggle("is-active", !showReg);
+    $("tab-login").setAttribute("aria-selected", showReg ? "false" : "true");
+    $("tab-register").classList.toggle("is-active", showReg);
+    $("tab-register").setAttribute("aria-selected", showReg ? "true" : "false");
+    $("login-form").hidden = showReg;
+    $("register-form").hidden = !showReg;
+    $("login-error").hidden = true;
+    $("register-error").hidden = true;
+  }
+
+  function showAuthScreen(me) {
+    $("app-shell").hidden = true;
+    $("auth-screen").hidden = false;
+    $("setup-form").hidden = !me.setup_required;
+    $("auth-tabs").hidden = Boolean(me.setup_required);
+    $("tab-register").hidden = !me.registration_enabled;
+    $("discord-login-btn").hidden = !me.discord_oauth_enabled;
+    if (me.setup_required) {
+      $("login-form").hidden = true;
+      $("register-form").hidden = true;
+    } else {
+      setAuthTab("login");
+    }
+    updateShellChrome();
   }
 
   function updateShellChrome() {
@@ -157,28 +277,15 @@
     document.title = t("meta.authTitle", { subtitle: t("auth.subtitle") });
     try {
       state.me = await api("/api/v1/auth/me");
+      syncClockOffset(state.me.server_time_unix);
     } catch (err) {
       toast(t("toast.connectError", { err: err.message }), "error");
       return;
     }
 
     const me = state.me;
-    if (me.setup_required) {
-      $("app-shell").hidden = true;
-      $("auth-screen").hidden = false;
-      $("setup-form").hidden = false;
-      $("login-form").hidden = true;
-      updateShellChrome();
-      return;
-    }
-
-    if (!me.authenticated && !me.public_readonly) {
-      $("app-shell").hidden = true;
-      $("auth-screen").hidden = false;
-      $("setup-form").hidden = true;
-      $("login-form").hidden = false;
-      $("discord-login-btn").hidden = !me.discord_oauth_enabled;
-      updateShellChrome();
+    if (me.setup_required || (!me.authenticated && !me.public_readonly)) {
+      showAuthScreen(me);
       return;
     }
 
@@ -206,16 +313,29 @@
       state.audits = auditResp.items || [];
       state.deltas = deltaResp.items || [];
       state.submarines = subResp;
+      syncClockOffset(subResp?.server_time_unix);
 
-      if (state.me?.authenticated && (state.me.role === "admin" || state.me.role === "officer")) {
-        const [settings, keysResp, hooksResp] = await Promise.all([
+      if (state.me?.authenticated && state.me.role === "admin") {
+        const [settings, keysResp, hooksResp, usersResp, inviteResp] = await Promise.all([
           api("/api/v1/settings"),
           api("/api/v1/api-keys"),
           api("/api/v1/webhooks"),
+          api("/api/v1/users"),
+          api("/api/v1/invite-code"),
         ]);
         state.settings = settings;
         state.apiKeys = keysResp.items || [];
         state.webhooks = hooksResp.items || [];
+        state.users = usersResp.items || [];
+        state.inviteCode = inviteResp.invite_code || "";
+        state.inviteEnabled = Boolean(inviteResp.enabled);
+      } else {
+        state.settings = null;
+        state.apiKeys = [];
+        state.webhooks = [];
+        state.users = [];
+        state.inviteCode = "";
+        state.inviteEnabled = false;
       }
 
       renderAll();
@@ -306,7 +426,7 @@
       row1.className = "copy-row";
       row1.append(
         badge(tStatus(a.status), a.variance_gil === 0 ? "badge-ok" : "badge-warn"),
-        document.createTextNode(` ${t("dash.audit.by", { date: a.audit_date, actor: a.audited_by })}`)
+        document.createTextNode(` ${t("dash.audit.by", { date: a.audited_at ? fmtDateTime(a.audited_at) : a.audit_date, actor: a.audited_by })}`)
       );
       const p = document.createElement("p");
       p.className = "mt-2 text-sm";
@@ -500,7 +620,7 @@
       const stCell = document.createElement("td");
       stCell.append(badge(tStatus(a.status), a.variance_gil === 0 ? "badge-ok" : "badge-warn"));
       tr.append(
-        td(a.audit_date),
+        td(a.audited_at ? fmtDateTime(a.audited_at) : a.audit_date),
         td(a.audited_by),
         td(fmtGil(a.actual_gil), "num"),
         td(fmtGil(a.expected_gil), "num"),
@@ -530,7 +650,7 @@
         actCell.textContent = t("audits.unlinked");
       }
       tr.append(
-        td(d.observed_at.replace("T", " ").slice(0, 16)),
+        td(fmtDateTime(d.observed_at)),
         td(fmtSignedGil(d.delta_gil), `num ${d.delta_gil >= 0 ? "text-pos" : "text-neg"}`),
         td(fmtGil(d.new_gil), "num"),
         td(d.observed_by || "-"),
@@ -542,19 +662,23 @@
 
   function formatCountdown(returnUnix) {
     if (!returnUnix) return { ready: false, text: t("subs.status.idle") };
-    const diff = returnUnix - Math.floor(Date.now() / 1000);
+    const nowUnix = Math.floor(Date.now() / 1000) + (state.clockOffsetSec || 0);
+    const diff = returnUnix - nowUnix;
     if (diff <= 0) return { ready: true, text: t("subs.status.ready") };
-    const days = Math.floor(diff / 86400);
-    const hrs = Math.floor((diff % 86400) / 3600);
-    const mins = Math.ceil((diff % 3600) / 60);
+    const totalMins = Math.max(1, Math.ceil(diff / 60));
+    const days = Math.floor(totalMins / 1440);
+    const hrs = Math.floor((totalMins % 1440) / 60);
+    const mins = totalMins % 60;
     if (days >= 1) return { ready: false, text: t("subs.countdown.days", { d: days, h: String(hrs).padStart(2, "0") }) };
     if (hrs >= 1) return { ready: false, text: t("subs.countdown.hours", { h: hrs, m: String(mins).padStart(2, "0") }) };
-    return { ready: false, text: t("subs.countdown.mins", { m: Math.max(1, mins) }) };
+    return { ready: false, text: t("subs.countdown.mins", { m: mins }) };
   }
 
   function renderSubmarines() {
     const s = state.submarines;
     if (!s) return;
+
+    $("subs-tz-badge").textContent = t("subs.tzBadge", { tz: getBrowserTimeZone() });
 
     const roiGrid = $("subs-roi-grid");
     roiGrid.replaceChildren();
@@ -616,13 +740,27 @@
         const meta = document.createElement("div");
         meta.className = "text-sm muted";
         meta.textContent = t("subs.slotMeta", { build: sub.build_code, route: sub.route_code });
+
+        const timeRow = document.createElement("div");
+        timeRow.className = "sub-meta-row";
+        if (sub.return_time_unix > 0) {
+          const retEl = document.createElement("span");
+          retEl.textContent = t("subs.slotReturn", { time: fmtUnixDateTime(sub.return_time_unix) });
+          timeRow.append(retEl);
+        }
+        if (sub.updated_at) {
+          const syncEl = document.createElement("span");
+          syncEl.textContent = t("subs.slotSynced", { time: fmtDateTime(sub.updated_at) });
+          timeRow.append(syncEl);
+        }
+
         const sal = document.createElement("div");
         sal.className = "text-sm";
         sal.textContent = t("subs.slotSalvage", {
           sal: fmtGil(sub.salvaged_accessories_gil),
           total: fmtGil(sub.total_vendor_gil),
         });
-        card.append(top, meta, sal);
+        card.append(top, meta, timeRow, sal);
         fleetGrid.append(card);
       });
     }
@@ -633,7 +771,7 @@
       const lootSummary = (v.loot || []).map((l) => `${l.quantity}x ${l.name}`).join(", ") || "-";
       const tr = document.createElement("tr");
       tr.append(
-        td(v.completed_at.replace("T", " ").slice(0, 16)),
+        td(fmtDateTime(v.completed_at)),
         td(v.submarine_name),
         td(v.route_code),
         td(fmtGil(v.salvaged_accessories_gil), "num"),
@@ -642,6 +780,17 @@
       );
       vbody.append(tr);
     });
+  }
+
+  function openUserEditDialog(u) {
+    $("edit-user-id").value = String(u.id);
+    $("edit-user-username").value = u.username;
+    $("edit-user-character").value = u.character_name || "";
+    $("edit-user-role").value = u.role || "member";
+    $("edit-user-active").checked = Boolean(u.is_active);
+    $("edit-user-password").value = "";
+    $("edit-user-error").hidden = true;
+    openDialog("user-edit-dialog");
   }
 
   function renderSettings() {
@@ -677,7 +826,7 @@
         td(k.label),
         td(k.scope),
         td(k.key_prefix),
-        td(k.last_used_at ? k.last_used_at.slice(0, 16).replace("T", " ") : t("common.never")),
+        td(k.last_used_at ? fmtDateTime(k.last_used_at) : t("common.never")),
         st,
         act
       );
@@ -711,9 +860,64 @@
       tr.append(td(w.name), td(w.masked_url), td(triggers), act);
       wbody.append(tr);
     });
+
+    const invBadge = $("invite-status-badge");
+    invBadge.textContent = t(state.inviteEnabled ? "settings.inviteEnabled" : "settings.inviteDisabled");
+    invBadge.className = `badge ${state.inviteEnabled ? "badge-ok" : "badge-warn"}`;
+    $("invite-code-box").hidden = !state.inviteEnabled || !state.inviteCode;
+    $("invite-code-value").textContent = state.inviteCode || "";
+    $("btn-disable-invite").hidden = !state.inviteEnabled;
+
+    const ubody = $("users-body");
+    ubody.replaceChildren();
+    state.users.forEach((u) => {
+      const tr = document.createElement("tr");
+      const st = badge(t(u.is_active ? "status.active" : "status.disabled"), u.is_active ? "badge-ok" : "badge-bad");
+      const act = document.createElement("td");
+      const row = document.createElement("div");
+      row.className = "action-row";
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-secondary btn-sm";
+      editBtn.textContent = t("settings.userEdit");
+      editBtn.addEventListener("click", () => openUserEditDialog(u));
+      row.append(editBtn);
+
+      if (!state.me?.user_id || state.me.user_id !== u.id) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger btn-sm";
+        delBtn.textContent = t("common.delete");
+        delBtn.addEventListener("click", async () => {
+          try {
+            await api(`/api/v1/users/${u.id}`, { method: "DELETE" });
+            toast(t("toast.userDeleted"));
+            await refreshAll();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        });
+        row.append(delBtn);
+      }
+
+      act.append(row);
+      tr.append(
+        td(u.username),
+        td(u.character_name || "-"),
+        td(tRole(u.role)),
+        st,
+        td(u.last_login_at ? fmtDateTime(u.last_login_at) : t("common.never")),
+        act
+      );
+      ubody.append(tr);
+    });
   }
 
   function switchView(name) {
+    if (name === "settings" && !(state.me?.authenticated && state.me.role === "admin")) {
+      name = "dashboard";
+    }
     state.view = name;
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.view === name);
@@ -743,7 +947,8 @@
     $("tx-kind").value = delta.delta_gil >= 0 ? "income" : "expense";
     syncTxDialogFields();
     $("tx-category").value = delta.delta_gil >= 0 ? "Market Board / Crafting" : "Consumables Buying";
-    $("tx-date").value = (delta.observed_at || "").slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const obsDate = delta.observed_at ? localTodayISO(new Date(delta.observed_at)) : "";
+    $("tx-date").value = obsDate || localTodayISO();
     $("tx-amount").value = String(Math.abs(delta.delta_gil));
     $("tx-details").value = t("audits.deltaDetailsPrefix", { delta: fmtSignedGil(delta.delta_gil) });
     openDialog("tx-dialog");
@@ -762,9 +967,29 @@
     });
   }
 
+  function syncPasswordToggleLabels() {
+    document.querySelectorAll("[data-toggle-password]").forEach((btn) => {
+      const input = $(btn.dataset.togglePassword);
+      if (!input) return;
+      const shown = input.type === "text";
+      btn.textContent = t(shown ? "auth.hidePassword" : "auth.showPassword");
+      btn.setAttribute("aria-pressed", shown ? "true" : "false");
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const pwBtn = e.target.closest("[data-toggle-password]");
+    if (!pwBtn) return;
+    const input = $(pwBtn.dataset.togglePassword);
+    if (!input) return;
+    input.type = input.type === "password" ? "text" : "password";
+    syncPasswordToggleLabels();
+  });
+
   // Event bindings
   i18n.onChange(() => {
     updateShellChrome();
+    syncPasswordToggleLabels();
     renderAll();
   });
 
@@ -774,16 +999,15 @@
 
   $("btn-refresh").addEventListener("click", refreshAll);
 
+  $("tab-login").addEventListener("click", () => setAuthTab("login"));
+  $("tab-register").addEventListener("click", () => setAuthTab("register"));
+
   $("auth-action-btn").addEventListener("click", async () => {
     if (state.me?.authenticated) {
       await api("/api/v1/auth/logout", { method: "POST" });
       await bootstrap();
-    } else {
-      $("app-shell").hidden = true;
-      $("auth-screen").hidden = false;
-      $("login-form").hidden = false;
-      $("discord-login-btn").hidden = !state.me?.discord_oauth_enabled;
-      updateShellChrome();
+    } else if (state.me) {
+      showAuthScreen(state.me);
     }
   });
 
@@ -800,6 +1024,7 @@
           password: $("setup-password").value,
         },
       });
+      $("setup-password").value = "";
       toast(t("toast.serverInit"));
       await bootstrap();
     } catch (err) {
@@ -815,7 +1040,10 @@
     try {
       await api("/api/v1/auth/login", {
         method: "POST",
-        body: { password: $("login-password").value },
+        body: {
+          username: $("login-username").value.trim(),
+          password: $("login-password").value,
+        },
       });
       $("login-password").value = "";
       await bootstrap();
@@ -825,10 +1053,100 @@
     }
   });
 
+  $("register-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("register-error").hidden = true;
+    try {
+      await api("/api/v1/auth/register", {
+        method: "POST",
+        body: {
+          invite_code: $("reg-invite").value.trim(),
+          username: $("reg-username").value.trim(),
+          character_name: $("reg-character").value.trim(),
+          password: $("reg-password").value,
+        },
+      });
+      $("register-form").reset();
+      toast(t("toast.registered"));
+      await bootstrap();
+    } catch (err) {
+      $("register-error").textContent = err.message;
+      $("register-error").hidden = false;
+    }
+  });
+
+  $("btn-account").addEventListener("click", () => {
+    const me = state.me;
+    if (!me?.authenticated) return;
+    const isOAuthOnly = me.username !== "admin" && !(me.user_id > 0);
+    $("profile-oauth-note").hidden = !isOAuthOnly;
+    $("profile-local-forms").hidden = isOAuthOnly;
+    $("profile-form-error").hidden = true;
+    $("password-form-error").hidden = true;
+    if (!isOAuthOnly) {
+      const isBuiltinAdmin = me.username === "admin";
+      $("prof-username").value = isBuiltinAdmin ? "admin" : (me.username || "");
+      $("prof-username").disabled = isBuiltinAdmin;
+      $("prof-admin-hint").hidden = !isBuiltinAdmin;
+      $("prof-character").value = me.character_name || "";
+      $("pw-current").value = "";
+      $("pw-new").value = "";
+    }
+    openDialog("profile-dialog");
+  });
+
+  $("profile-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("profile-form-error").hidden = true;
+    try {
+      const updated = await api("/api/v1/auth/profile", {
+        method: "PUT",
+        body: {
+          username: $("prof-username").disabled ? "admin" : $("prof-username").value.trim(),
+          character_name: $("prof-character").value.trim(),
+        },
+      });
+      state.me.username = updated.username;
+      state.me.character_name = updated.character_name;
+      state.me.user = updated.user;
+      updateShellChrome();
+      toast(t("toast.profileSaved"));
+      closeDialog("profile-dialog");
+      await refreshAll();
+    } catch (err) {
+      $("profile-form-error").textContent = err.message;
+      $("profile-form-error").hidden = false;
+    }
+  });
+
+  $("password-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("password-form-error").hidden = true;
+    try {
+      await api("/api/v1/auth/password", {
+        method: "POST",
+        body: {
+          current_password: $("pw-current").value,
+          new_password: $("pw-new").value,
+        },
+      });
+      $("pw-current").value = "";
+      $("pw-new").value = "";
+      toast(t("toast.passwordChanged"));
+      closeDialog("profile-dialog");
+    } catch (err) {
+      $("password-form-error").textContent = err.message;
+      $("password-form-error").hidden = false;
+    }
+  });
+
   $("btn-quick-tx").addEventListener("click", () => {
     $("tx-delta-id").value = "";
     $("tx-form").reset();
-    $("tx-date").value = new Date().toISOString().slice(0, 10);
+    $("tx-date").value = localTodayISO();
     syncTxDialogFields();
     openDialog("tx-dialog");
   });
@@ -866,7 +1184,7 @@
 
   const openAuditModal = () => {
     $("audit-form").reset();
-    $("audit-date").value = new Date().toISOString().slice(0, 10);
+    $("audit-date").value = localTodayISO();
     $("audit-by").value = state.me?.user || t("common.adminDefault");
     openDialog("audit-dialog");
   };
@@ -1002,31 +1320,82 @@
     }
   });
 
-  $("btn-copy-apikey").addEventListener("click", async () => {
-    const val = $("new-apikey-value").textContent || "";
+  $("btn-copy-apikey").addEventListener("click", () => {
+    copyText($("new-apikey-value").textContent || "", "toast.keyCopied", "toast.keyCopyFail");
+  });
+
+  $("btn-copy-invite").addEventListener("click", () => {
+    copyText($("invite-code-value").textContent || "", "toast.inviteCopied", "toast.inviteCopyFail");
+  });
+
+  $("btn-rotate-invite").addEventListener("click", async () => {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(val);
-        toast(t("toast.keyCopied"));
-        return;
-      }
-    } catch {
-      // Fall through to execCommand fallback on plain HTTP origins.
+      const res = await api("/api/v1/invite-code/rotate", { method: "POST" });
+      state.inviteCode = res.invite_code || "";
+      state.inviteEnabled = Boolean(res.enabled);
+      renderSettings();
+      toast(t("toast.inviteRotated"));
+    } catch (err) {
+      toast(err.message, "error");
     }
-    const ta = document.createElement("textarea");
-    ta.value = val;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.append(ta);
-    ta.focus();
-    ta.select();
-    let ok = false;
+  });
+
+  $("btn-disable-invite").addEventListener("click", async () => {
     try {
-      ok = document.execCommand("copy");
-    } finally {
-      ta.remove();
+      await api("/api/v1/invite-code", { method: "DELETE" });
+      state.inviteCode = "";
+      state.inviteEnabled = false;
+      renderSettings();
+      toast(t("toast.inviteDisabled"));
+    } catch (err) {
+      toast(err.message, "error");
     }
-    toast(ok ? t("toast.keyCopied") : t("toast.keyCopyFail"), ok ? "ok" : "error");
+  });
+
+  $("user-create-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    try {
+      await api("/api/v1/users", {
+        method: "POST",
+        body: {
+          username: $("user-new-username").value.trim(),
+          character_name: $("user-new-character").value.trim(),
+          password: $("user-new-password").value,
+          role: $("user-new-role").value,
+        },
+      });
+      $("user-create-form").reset();
+      toast(t("toast.userCreated"));
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("user-edit-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    $("edit-user-error").hidden = true;
+    const id = parseInt($("edit-user-id").value, 10);
+    try {
+      await api(`/api/v1/users/${id}`, {
+        method: "PUT",
+        body: {
+          character_name: $("edit-user-character").value.trim(),
+          role: $("edit-user-role").value,
+          is_active: $("edit-user-active").checked,
+          new_password: $("edit-user-password").value,
+        },
+      });
+      $("edit-user-password").value = "";
+      closeDialog("user-edit-dialog");
+      toast(t("toast.userUpdated"));
+      await refreshAll();
+    } catch (err) {
+      $("edit-user-error").textContent = err.message;
+      $("edit-user-error").hidden = false;
+    }
   });
 
   $("webhook-form").addEventListener("submit", async (e) => {
