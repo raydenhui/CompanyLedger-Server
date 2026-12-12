@@ -23,9 +23,10 @@ Players and Free Companies can choose the setup that fits their needs:
   - Unified Ledger with search, filters, `FormRecord(Current)` Google Sheet CSV importer, and UTF-8 CSV export.
   - Member contribution leaderboard & active compound-interest overdue loans.
   - Append-only Chest Audit history and 1-click plugin Gil delta conversion.
-  - 4-slot Submersible Fleet tracker with live return countdowns, MRM / Ceruleum stock alerts, and deduplicated voyage loot history.
-  - Scoped Bearer API key manager (`plugin_sync`, `discord_bot`, `readonly`) and Discord webhook notifications.
-- **Flexible authentication:** First-run local admin password setup plus optional Discord OAuth2 login.
+  - 4-slot Submersible Fleet tracker with live server-synced return countdowns, MRM / Ceruleum stock alerts, and deduplicated voyage loot history.
+  - Scoped Bearer API key manager (`plugin_sync`, `discord_bot`, `readonly`), Discord webhook notifications, and invite-gated player accounts.
+- **Timezone-aware timestamps:** Server logs and SQLite records follow the host machine's local timezone (`/etc/localtime` mount or `TZ` override), while the Web UI automatically formats dates and submarine return times in each visitor's browser timezone.
+- **Multi-user authentication & RBAC:** First-run local admin setup, admin-managed invite codes for player self-registration with in-game character binding, self-service profile and password updates, plus optional Discord OAuth2 (`admin`, `officer`, and read-only `member` roles).
 
 ## Quick Start (Docker Compose)
 

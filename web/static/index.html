@@ -37,6 +37,11 @@
         </div>
       </div>
 
+      <div id="auth-tabs" class="auth-tabs" role="tablist" hidden>
+        <button type="button" id="tab-login" class="auth-tab is-active" role="tab" aria-selected="true" data-auth-tab="login" data-i18n="auth.tabSignIn">Sign In</button>
+        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false" data-auth-tab="register" data-i18n="auth.tabRegister" hidden>Register</button>
+      </div>
+
       <form id="setup-form" class="stack" hidden novalidate>
         <p class="banner banner-info" data-i18n="auth.setupBanner">First-time setup: create an admin password and name your Free Company.</p>
         <div class="field">
@@ -50,7 +55,10 @@
         </div>
         <div class="field">
           <label for="setup-password" data-i18n="auth.setupPwLabel">Admin Password (min 8 characters)</label>
-          <input id="setup-password" name="password" type="password" required minlength="8" autocomplete="new-password" data-error="setup-pw-err">
+          <div class="password-wrap">
+            <input id="setup-password" name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" data-error="setup-pw-err">
+            <button type="button" class="btn btn-ghost btn-sm pw-toggle" data-toggle-password="setup-password" aria-pressed="false" data-i18n="auth.showPassword">Show</button>
+          </div>
           <span id="setup-pw-err" class="error-msg" data-i18n="auth.setupPwError">Password must be at least 8 characters.</span>
         </div>
         <p id="setup-error" class="form-error" hidden></p>
@@ -59,13 +67,48 @@
 
       <form id="login-form" class="stack" hidden novalidate>
         <div class="field">
-          <label for="login-password" data-i18n="auth.loginPwLabel">Admin Password</label>
-          <input id="login-password" name="password" type="password" required autocomplete="current-password" data-error="login-pw-err">
+          <label for="login-username" data-i18n="auth.usernameLabel">Username</label>
+          <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="admin or player username" data-i18n-placeholder="auth.usernamePlaceholder">
+        </div>
+        <div class="field">
+          <label for="login-password" data-i18n="auth.loginPwLabel">Password</label>
+          <div class="password-wrap">
+            <input id="login-password" name="password" type="password" required autocomplete="current-password" data-error="login-pw-err">
+            <button type="button" class="btn btn-ghost btn-sm pw-toggle" data-toggle-password="login-password" aria-pressed="false" data-i18n="auth.showPassword">Show</button>
+          </div>
           <span id="login-pw-err" class="error-msg" data-i18n="auth.loginPwError">Enter your password.</span>
         </div>
         <p id="login-error" class="form-error" hidden></p>
         <button type="submit" class="btn btn-primary btn-full" data-i18n="auth.loginSubmit">Sign In</button>
         <a id="discord-login-btn" class="btn btn-discord btn-full" href="/api/v1/auth/discord/login" hidden data-i18n="auth.discordLogin">Sign in with Discord</a>
+      </form>
+
+      <form id="register-form" class="stack" hidden novalidate>
+        <div class="field">
+          <label for="reg-invite" data-i18n="auth.inviteCodeLabel">Invite Code</label>
+          <input id="reg-invite" name="invite_code" type="text" required autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="CL-XXXX-XXXX-XXXX" data-i18n-placeholder="auth.inviteCodePlaceholder" data-error="reg-invite-err">
+          <span id="reg-invite-err" class="error-msg" data-i18n="auth.inviteCodeError">Enter the Free Company invite code.</span>
+        </div>
+        <div class="field">
+          <label for="reg-username" data-i18n="auth.usernameLabel">Username</label>
+          <input id="reg-username" name="username" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="admin or player username" data-i18n-placeholder="auth.usernamePlaceholder" data-error="reg-username-err">
+          <span id="reg-username-err" class="error-msg" data-i18n="auth.usernameError">Enter 3–32 characters (letters, digits, ., _, -).</span>
+        </div>
+        <div class="field">
+          <label for="reg-character" data-i18n="auth.characterLabel">In-Game Character Name</label>
+          <input id="reg-character" name="character_name" type="text" required maxlength="64" autocomplete="name" placeholder="e.g. Tataru Taru" data-i18n-placeholder="auth.characterPlaceholder" data-error="reg-character-err">
+          <span id="reg-character-err" class="error-msg" data-i18n="auth.characterError">Enter your FFXIV character name.</span>
+        </div>
+        <div class="field">
+          <label for="reg-password" data-i18n="auth.registerPwLabel">Password (8–72 characters)</label>
+          <div class="password-wrap">
+            <input id="reg-password" name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" data-error="reg-pw-err">
+            <button type="button" class="btn btn-ghost btn-sm pw-toggle" data-toggle-password="reg-password" aria-pressed="false" data-i18n="auth.showPassword">Show</button>
+          </div>
+          <span id="reg-pw-err" class="error-msg" data-i18n="auth.setupPwError">Password must be at least 8 characters.</span>
+        </div>
+        <p id="register-error" class="form-error" hidden></p>
+        <button type="submit" class="btn btn-primary btn-full" data-i18n="auth.registerSubmit">Create Account</button>
       </form>
     </section>
   </main>
@@ -110,6 +153,7 @@
           </select>
         </div>
         <div class="sidebar-actions">
+          <button type="button" id="btn-account" class="btn btn-ghost btn-sm auth-only" data-i18n="sidebar.account">Account</button>
           <button type="button" id="theme-toggle" class="btn btn-ghost btn-sm" aria-label="Toggle color theme" data-i18n="theme.toggle" data-i18n-aria-label="theme.aria">Theme</button>
           <button type="button" id="auth-action-btn" class="btn btn-ghost btn-sm" data-i18n="auth.signOut">Sign Out</button>
         </div>
@@ -237,7 +281,7 @@
                   <th scope="col" class="num" data-i18n="tbl.balance">Balance</th>
                   <th scope="col" data-i18n="tbl.source">Source</th>
                   <th scope="col" data-i18n="tbl.details">Details</th>
-                  <th scope="col" class="admin-only" data-i18n="tbl.actions">Actions</th>
+                  <th scope="col" class="writer-only" data-i18n="tbl.actions">Actions</th>
                 </tr>
               </thead>
               <tbody id="ledger-body"></tbody>
@@ -253,7 +297,7 @@
           <article class="card">
             <div class="card-head">
               <h2 data-i18n="members.title">Member Contributions &amp; Balances</h2>
-              <button type="button" id="btn-add-member" class="btn btn-secondary btn-sm admin-only" data-i18n="members.addBtn">+ Member</button>
+              <button type="button" id="btn-add-member" class="btn btn-secondary btn-sm writer-only" data-i18n="members.addBtn">+ Member</button>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -318,7 +362,7 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th scope="col" data-i18n="tbl.observedUtc">Observed (UTC)</th>
+                    <th scope="col" data-i18n="tbl.observed">Observed</th>
                     <th scope="col" class="num" data-i18n="tbl.delta">Delta</th>
                     <th scope="col" class="num" data-i18n="tbl.newBalance">New Balance</th>
                     <th scope="col" data-i18n="tbl.by">By</th>
@@ -339,7 +383,10 @@
         <article class="card mt-4">
           <div class="card-head">
             <h2 data-i18n="subs.fleetTitle">Active 4-Submarine Fleet</h2>
-            <span id="subs-stock-pill" class="badge" data-i18n="subs.stockAwait">Awaiting sync</span>
+            <div class="card-head-badges">
+              <span id="subs-tz-badge" class="badge"></span>
+              <span id="subs-stock-pill" class="badge" data-i18n="subs.stockAwait">Awaiting sync</span>
+            </div>
           </div>
           <div id="subs-fleet-grid" class="fleet-grid"></div>
         </article>
@@ -466,6 +513,58 @@
                 </tr>
               </thead>
               <tbody id="webhooks-body"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card mt-4">
+          <div class="card-head">
+            <h2 data-i18n="settings.usersTitle">Player Accounts &amp; Self-Registration</h2>
+            <span id="invite-status-badge" class="badge" data-i18n="settings.inviteDisabled">Registration Disabled</span>
+          </div>
+          <p class="muted text-sm" data-i18n="settings.inviteDesc">Share this code with FC members so they can register read-only player accounts and bind an in-game character.</p>
+          <div class="invite-bar mt-2">
+            <div id="invite-code-box" class="banner banner-info" hidden>
+              <strong data-i18n="settings.inviteTitle">Invite Code</strong>
+              <div class="copy-row mt-2">
+                <code id="invite-code-value"></code>
+                <button type="button" id="btn-copy-invite" class="btn btn-secondary btn-sm" data-i18n="common.copy">Copy</button>
+              </div>
+            </div>
+            <div class="header-actions">
+              <button type="button" id="btn-rotate-invite" class="btn btn-primary btn-sm" data-i18n="settings.inviteRotate">Generate New Code</button>
+              <button type="button" id="btn-disable-invite" class="btn btn-ghost btn-sm" data-i18n="settings.inviteDisable">Disable Registration</button>
+            </div>
+          </div>
+
+          <hr class="divider">
+
+          <h3 class="text-sm" data-i18n="settings.userAddTitle">Create Player Account</h3>
+          <form id="user-create-form" class="inline-form mt-2" novalidate>
+            <input id="user-new-username" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Username" data-i18n-placeholder="tbl.username" aria-label="Username" data-i18n-aria-label="tbl.username">
+            <input id="user-new-character" type="text" maxlength="64" autocomplete="off" placeholder="In-Game Character Name" data-i18n-placeholder="auth.characterLabel" aria-label="In-Game Character Name" data-i18n-aria-label="auth.characterLabel">
+            <input id="user-new-password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="Password (min 8 chars)" data-i18n-placeholder="settings.userPwPlaceholder" aria-label="Password" data-i18n-aria-label="auth.loginPwLabel">
+            <select id="user-new-role" aria-label="Role" data-i18n-aria-label="memDlg.roleLabel">
+              <option value="member" data-i18n="memDlg.roleMember">Member (Read-Only)</option>
+              <option value="officer" data-i18n="memDlg.roleOfficer">Officer (Can Edit &amp; Manage)</option>
+              <option value="admin" data-i18n="memDlg.roleAdmin">Admin</option>
+            </select>
+            <button type="submit" class="btn btn-primary" data-i18n="settings.userCreateBtn">Create User</button>
+          </form>
+
+          <div class="table-wrap mt-3">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="tbl.username">Username</th>
+                  <th scope="col" data-i18n="tbl.character">Character</th>
+                  <th scope="col" data-i18n="memDlg.roleLabel">Role</th>
+                  <th scope="col" data-i18n="tbl.status">Status</th>
+                  <th scope="col" data-i18n="tbl.lastLogin">Last Login</th>
+                  <th scope="col" data-i18n="tbl.actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="users-body"></tbody>
             </table>
           </div>
         </article>
@@ -635,6 +734,101 @@
       <div class="dialog-actions">
         <button type="button" class="btn btn-ghost" data-close-dialog="import-dialog" data-i18n="common.cancel">Cancel</button>
         <button type="submit" class="btn btn-primary" data-i18n="importDlg.submit">Import Rows</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Account & Character Binding -->
+  <dialog id="profile-dialog" class="modal" aria-labelledby="profile-dialog-title">
+    <div class="dialog-head">
+      <h1 id="profile-dialog-title" data-i18n="profileDlg.title">Account &amp; Character Binding</h1>
+      <button type="button" class="btn-icon" data-close-dialog="profile-dialog" aria-label="Close dialog" data-i18n-aria-label="common.closeDialog">&times;</button>
+    </div>
+    <p id="profile-oauth-note" class="banner banner-info" hidden data-i18n="profileDlg.oauthNotice">Signed in with Discord OAuth2. Username and character binding follow your Discord roster link.</p>
+    <div id="profile-local-forms" class="stack">
+      <form id="profile-form" class="stack" novalidate>
+        <h2 class="text-sm" data-i18n="profileDlg.profileSection">Profile &amp; Character</h2>
+        <div class="field">
+          <label for="prof-username" data-i18n="profileDlg.usernameLabel">Username</label>
+          <input id="prof-username" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="none">
+          <span id="prof-admin-hint" class="muted text-sm" hidden data-i18n="profileDlg.adminUsernameHint">Built-in admin username is fixed.</span>
+        </div>
+        <div class="field">
+          <label for="prof-character" data-i18n="profileDlg.characterLabel">In-Game Character Name</label>
+          <input id="prof-character" type="text" maxlength="64" autocomplete="name" placeholder="e.g. Tataru Taru" data-i18n-placeholder="profileDlg.characterPlaceholder">
+        </div>
+        <p id="profile-form-error" class="form-error" hidden></p>
+        <div class="dialog-actions">
+          <button type="submit" class="btn btn-primary" data-i18n="profileDlg.saveProfile">Save Profile</button>
+        </div>
+      </form>
+
+      <hr class="divider">
+
+      <form id="password-form" class="stack" novalidate>
+        <h2 class="text-sm" data-i18n="profileDlg.passwordSection">Change Password</h2>
+        <div class="field">
+          <label for="pw-current" data-i18n="profileDlg.currentPwLabel">Current Password</label>
+          <div class="password-wrap">
+            <input id="pw-current" type="password" required autocomplete="current-password">
+            <button type="button" class="btn btn-ghost btn-sm pw-toggle" data-toggle-password="pw-current" aria-pressed="false" data-i18n="auth.showPassword">Show</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="pw-new" data-i18n="profileDlg.newPwLabel">New Password (8–72 characters)</label>
+          <div class="password-wrap">
+            <input id="pw-new" type="password" required minlength="8" maxlength="72" autocomplete="new-password">
+            <button type="button" class="btn btn-ghost btn-sm pw-toggle" data-toggle-password="pw-new" aria-pressed="false" data-i18n="auth.showPassword">Show</button>
+          </div>
+        </div>
+        <p id="password-form-error" class="form-error" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-ghost" data-close-dialog="profile-dialog" data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" data-i18n="profileDlg.savePassword">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Modal: Edit Player Account (Admin) -->
+  <dialog id="user-edit-dialog" class="modal" aria-labelledby="user-edit-dialog-title">
+    <form id="user-edit-form" class="stack" novalidate>
+      <div class="dialog-head">
+        <h1 id="user-edit-dialog-title" data-i18n="userDlg.title">Edit Player Account</h1>
+        <button type="button" class="btn-icon" data-close-dialog="user-edit-dialog" aria-label="Close dialog" data-i18n-aria-label="common.closeDialog">&times;</button>
+      </div>
+      <input id="edit-user-id" type="hidden">
+      <div class="field">
+        <label for="edit-user-username" data-i18n="tbl.username">Username</label>
+        <input id="edit-user-username" type="text" readonly>
+      </div>
+      <div class="field">
+        <label for="edit-user-character" data-i18n="userDlg.characterLabel">In-Game Character Name</label>
+        <input id="edit-user-character" type="text" maxlength="64" placeholder="e.g. Tataru Taru" data-i18n-placeholder="profileDlg.characterPlaceholder">
+      </div>
+      <div class="field">
+        <label for="edit-user-role" data-i18n="userDlg.roleLabel">Role</label>
+        <select id="edit-user-role">
+          <option value="member" data-i18n="memDlg.roleMember">Member (Read-Only)</option>
+          <option value="officer" data-i18n="memDlg.roleOfficer">Officer (Can Edit &amp; Manage)</option>
+          <option value="admin" data-i18n="memDlg.roleAdmin">Admin</option>
+        </select>
+      </div>
+      <label class="checkbox-row">
+        <input id="edit-user-active" type="checkbox">
+        <span data-i18n="userDlg.activeLabel">Account Active</span>
+      </label>
+      <div class="field">
+        <label for="edit-user-password" data-i18n="userDlg.resetPwLabel">Reset Password (optional)</label>
+        <div class="password-wrap">
+          <input id="edit-user-password" type="password" minlength="8" maxlength="72" autocomplete="new-password" placeholder="Leave blank to keep current" data-i18n-placeholder="userDlg.resetPwPlaceholder">
+          <button type="button" class="btn btn-ghost btn-sm pw-toggle" data-toggle-password="edit-user-password" aria-pressed="false" data-i18n="auth.showPassword">Show</button>
+        </div>
+      </div>
+      <p id="edit-user-error" class="form-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="user-edit-dialog" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" data-i18n="userDlg.save">Save Account</button>
       </div>
     </form>
   </dialog>

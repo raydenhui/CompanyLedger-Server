@@ -37,11 +37,16 @@ container (`mem_limit: 64m` in `docker-compose.yml`):
   `web/embed.go` (`//go:embed static/*`) serving vanilla HTML/CSS/SVG/JS (`index.html`,
   `styles.css`, `i18n.js`, `charts.js`, `app.js` with 7-language client i18n) with zero CDN or
   bundler dependencies.
-- **Database:** Embedded `modernc.org/sqlite` in WAL mode (`PRAGMA journal_mode=WAL;
+- **Database & Timezone:** Embedded `modernc.org/sqlite` in WAL mode (`PRAGMA journal_mode=WAL;
   PRAGMA foreign_keys=ON;`, single-writer connection pool) persisted at `/data/companyledger.db`.
-- **Auth & Security:** `bcrypt` password hashing, HMAC-SHA256 signed `HttpOnly` session cookies,
-  optional Discord OAuth2 (`identify`), and SHA-256 hashed scoped Bearer API keys (`plugin_sync`,
-  `discord_bot`, `readonly`).
+  Embedded `time/tzdata` plus a read-only `/etc/localtime` container mount (or `TZ` env override)
+  store server logs and RFC 3339 timestamps in the host machine's local timezone, while the Web UI
+  formats times in each visitor's browser timezone.
+- **Auth & Security:** `bcrypt` password hashing (capped at 72 bytes), HMAC-SHA256 signed
+  `HttpOnly` session cookies backed by live SQLite `session_version` checks, invite-code player
+  self-registration with in-game character binding, `admin`/`officer`/`member` RBAC, optional
+  Discord OAuth2 (`identify`), CSP/CSRF/rate-limit middleware, and SHA-256 hashed scoped Bearer
+  API keys (`plugin_sync`, `discord_bot`, `readonly`).
 
 | Metric | Target |
 | --- | --- |
@@ -89,6 +94,8 @@ the database stores full time-series history:
   `key_hash` (SHA-256), `last_used_at`, `revoked_at`
 - `webhook_endpoints`: `id`, `fc_id`, `name`, `url_encrypted` (or masked secret),
   `notify_on_audit`, `notify_on_tx`, `notify_on_delta`, `min_delta_gil`, `notify_on_sub_return`
+- `users`: `id`, `username`, `password_hash`, `character_name`, `role` (`member`, `officer`,
+  `admin`), `is_active`, `session_version`, `created_at`, `updated_at`, `last_login_at`
 
 ## Google Sheets Migration & Export
 

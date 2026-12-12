@@ -3,6 +3,9 @@ package httpapi
 import (
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/raydenhui/CompanyLedger-Server/internal/domain"
 )
@@ -19,8 +22,12 @@ func (s *Server) handleListAudits(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateAudit(w http.ResponseWriter, r *http.Request) {
 	var req domain.ChestAuditCreateRequest
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.Notes)) > 500 {
+		writeError(w, http.StatusBadRequest, "notes cannot exceed 500 characters")
 		return
 	}
 	authCtx := getAuth(r)
@@ -56,8 +63,12 @@ func (s *Server) handleListDeltas(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateDelta(w http.ResponseWriter, r *http.Request) {
 	var req domain.GilDeltaCreateRequest
-	if err := decodeJSON(r, &req, 64<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.Note)) > 500 {
+		writeError(w, http.StatusBadRequest, "note cannot exceed 500 characters")
 		return
 	}
 	authCtx := getAuth(r)
@@ -102,19 +113,36 @@ func (s *Server) handleGetSubmarines(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := s.now()
 	writeJSON(w, http.StatusOK, domain.SubmarinesResponse{
-		ROI:           domain.ComputeSubmarineROI(txs),
-		Fleet:         fleet,
-		Stock:         stock,
-		RecentVoyages: voyages,
+		ServerTime:     now.Format(time.RFC3339),
+		ServerTimeUnix: now.Unix(),
+		ROI:            domain.ComputeSubmarineROI(txs),
+		Fleet:          fleet,
+		Stock:          stock,
+		RecentVoyages:  voyages,
 	})
 }
 
 func (s *Server) handleSyncSubmarines(w http.ResponseWriter, r *http.Request) {
 	var req domain.SubmarineSyncRequest
-	if err := decodeJSON(r, &req, 512<<10); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid json payload")
+	if status, err := decodeJSON(w, r, &req, 512<<10); err != nil {
+		writeError(w, status, err.Error())
 		return
+	}
+	if len(req.Fleet) > 4 {
+		writeError(w, http.StatusBadRequest, "fleet cannot exceed 4 submarines")
+		return
+	}
+	for _, slot := range req.Fleet {
+		if utf8.RuneCountInString(strings.TrimSpace(slot.Notes)) > 500 {
+			writeError(w, http.StatusBadRequest, "submarine notes cannot exceed 500 characters")
+			return
+		}
+		if len(slot.LastLoot) > 32 {
+			writeError(w, http.StatusBadRequest, "last_loot cannot exceed 32 items")
+			return
+		}
 	}
 	authCtx := getAuth(r)
 	newVoyages, stockSaved, err := s.store.SyncSubmarines(req, authCtx.Name, s.now())

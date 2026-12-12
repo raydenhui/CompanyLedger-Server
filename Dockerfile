@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/companyledger-serv
 
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates \
+RUN apk add --no-cache ca-certificates tzdata \
     && adduser -D -u 10001 -h /data appuser \
     && mkdir -p /data \
     && chown appuser:appuser /data

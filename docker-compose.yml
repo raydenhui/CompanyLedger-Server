@@ -19,5 +19,8 @@ services:
       PUBLIC_READONLY: "${PUBLIC_READONLY:-false}"
     volumes:
       - ./data:/data
+      - /etc/localtime:/etc/localtime:ro
+    security_opt:
+      - no-new-privileges:true
     mem_limit: 64m
     cpus: 0.5

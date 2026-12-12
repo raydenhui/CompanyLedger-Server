@@ -6,26 +6,42 @@
 2. The **`CompanyLedger` Dalamud plugin** (`Authorization: Bearer <api_key>`, scope `plugin_sync`)
 3. The **`nedyaR-cogs/fcfinance` Discord cog** (`Authorization: Bearer <api_key>`, scope `discord_bot`)
 
-All timestamps use RFC 3339 UTC strings (`2026-12-11T09:00:00Z`), dates use `YYYY-MM-DD`, and Gil
-amounts are signed/unsigned 64-bit integers.
+All server-generated timestamps use RFC 3339 strings formatted in the server's local timezone
+(including explicit numeric offset, e.g. `2026-12-11T20:10:00+08:00`) while preserving exact Unix
+epoch seconds (`return_time_unix`, `server_time_unix`) for timezone-independent client rendering.
+Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 
 ## Health & Metadata
 
 - `GET /api/v1/health` (unauthenticated)
-  - Returns `{ "status": "ok", "version": "...", "db": "ok" }`.
+  - Returns `{ "status": "ok", "version": "...", "db": "ok", "server_time": "...", "server_time_unix": 1797000000 }`.
 
-## Authentication & API Keys
+## Authentication, Player Accounts & API Keys
 
-- `GET /api/v1/auth/me` — current session state (`authenticated`, `setup_required`, `role`, `fc_name`, `discord_oauth_enabled`, `public_readonly`).
+- `GET /api/v1/auth/me` — current session state (`authenticated`, `setup_required`, `role`, `user`,
+  `user_id`, `username`, `character_name`, `fc_name`, `world`, `discord_oauth_enabled`,
+  `public_readonly`, `registration_enabled`, `server_time`, `server_time_unix`, `server_tz`).
 - `POST /api/v1/auth/setup` — first-run admin password + FC name setup (returns `409 Conflict` once initialized).
-- `POST /api/v1/auth/login` — local admin login.
+- `POST /api/v1/auth/login` — authenticates the built-in `admin` (empty or `admin` username) or any
+  registered player/officer account (`username` + `password`).
+- `POST /api/v1/auth/register` — self-registers a read-only `member` account when an invite code is
+  active (`invite_code`, `username`, `password`, `character_name`).
+- `PUT /api/v1/auth/profile` (signed-in session) — updates own `username` and bound `character_name`.
+- `POST /api/v1/auth/password` (signed-in session) — verifies `current_password`, sets
+  `new_password`, and rotates the session token version to invalidate older cookies.
 - `GET /api/v1/auth/discord/login` & `GET /api/v1/auth/discord/callback` — Discord OAuth2 login flow.
 - `POST /api/v1/auth/logout` — clear session cookie.
-- `GET /api/v1/settings` & `PUT /api/v1/settings` — configure FC name, home world, overdue daily interest rate, and public read-only toggle.
-- `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` — manage
-  scoped Bearer keys (`plugin_sync`, `discord_bot`, `readonly`); plaintext key is shown once on
-  creation.
-- `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `DELETE /api/v1/webhooks/{id}` — manage outbound Discord webhooks (masked URLs in responses).
+- `GET /api/v1/settings` & `PUT /api/v1/settings` (admin only) — configure FC name, home world,
+  overdue daily interest rate, and public read-only toggle.
+- `GET /api/v1/users`, `POST /api/v1/users`, `PUT /api/v1/users/{id}`, `DELETE /api/v1/users/{id}`
+  (admin only) — list, create, update role/character/active state/password, and delete player accounts.
+- `GET /api/v1/invite-code`, `POST /api/v1/invite-code/rotate`, `DELETE /api/v1/invite-code`
+  (admin only) — view, rotate, or disable the player registration invite code.
+- `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` (admin only) —
+  manage scoped Bearer keys (`plugin_sync`, `discord_bot`, `readonly`); plaintext key is shown once
+  on creation.
+- `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `DELETE /api/v1/webhooks/{id}` (admin only) —
+  manage outbound Discord webhooks (HTTPS Discord URLs only; masked URLs in responses).
 
 ## Overview & KPIs
 
@@ -96,8 +112,10 @@ amounts are signed/unsigned 64-bit integers.
 ## Submersible Fleet, Voyages & Consumables
 
 - `GET /api/v1/submarines`
-  - Returns fleet ROI (`capex_gil`, `revenue_gil`, `net_profit_gil`, `roi_percent`), latest 1–4
-    `SubmarineSnapshot` rows, latest `stock_snapshots` row (`chest_mrm`, `bag_mrm`,
+  - Returns `server_time`, `server_time_unix`, fleet ROI (`capex_gil`, `revenue_gil`,
+    `net_profit_gil`, `roi_percent`), latest 1–4 `SubmarineSnapshot` rows, latest `stock_snapshots`
+    row (`chest_mrm`, `bag_mrm`, `full_repairs_left`, `chest_ceruleum`, `bag_ceruleum`, `fc_credits`),
+    and recent voyage logs.
     `full_repairs_left`, `chest_ceruleum`, `bag_ceruleum`, `fc_credits`), and recent voyage logs.
 - `PUT /api/v1/submarines/sync`
   - Called by `CompanyLedger` when entering the Company Workshop or clicking sync:

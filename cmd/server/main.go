@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/raydenhui/CompanyLedger-Server/internal/config"
 	"github.com/raydenhui/CompanyLedger-Server/internal/db"

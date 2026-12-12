@@ -12,11 +12,11 @@ import (
 
 var datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-// NormalizeDate returns a validated YYYY-MM-DD date string, defaulting to today UTC.
+// NormalizeDate returns a validated YYYY-MM-DD date string, defaulting to today in now's location.
 func NormalizeDate(raw string, now time.Time) (string, error) {
 	cleaned := strings.TrimSpace(raw)
 	if cleaned == "" {
-		return now.UTC().Format("2006-01-02"), nil
+		return now.Format("2006-01-02"), nil
 	}
 	if !datePattern.MatchString(cleaned) {
 		return "", fmt.Errorf("date must use YYYY-MM-DD format, got %q", raw)
@@ -25,6 +25,47 @@ func NormalizeDate(raw string, now time.Time) (string, error) {
 		return "", fmt.Errorf("invalid calendar date %q: %w", raw, err)
 	}
 	return cleaned, nil
+}
+
+// ParseTimestamp parses RFC3339Nano or RFC3339 timestamps.
+func ParseTimestamp(raw string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if ts, err := time.Parse(layout, raw); err == nil {
+			return ts, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("invalid timestamp %q", raw)
+}
+
+// FormatServerTimestamp parses an optional RFC3339 timestamp and formats it in now's location.
+func FormatServerTimestamp(raw string, now time.Time) string {
+	loc := now.Location()
+	if loc == nil {
+		loc = time.Local
+	}
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return now.In(loc).Format(time.RFC3339)
+	}
+	if ts, err := ParseTimestamp(cleaned); err == nil {
+		return ts.In(loc).Format(time.RFC3339)
+	}
+	return cleaned
+}
+
+// NormalizeTimestampToLocation converts a stored RFC3339 timestamp into loc.
+func NormalizeTimestampToLocation(raw string, loc *time.Location) string {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return ""
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+	if ts, err := ParseTimestamp(cleaned); err == nil {
+		return ts.In(loc).Format(time.RFC3339)
+	}
+	return cleaned
 }
 
 // NormalizeCategory maps aliases and trims categories for income or expense rows.
@@ -74,8 +115,11 @@ func NormalizeCategory(kind, raw string) string {
 
 // NormalizeTransaction validates and normalizes an incoming transaction into canonical form.
 func NormalizeTransaction(req TransactionCreateRequest, actor string, now time.Time) (Transaction, error) {
-	if req.AmountGil <= 0 {
-		return Transaction{}, errors.New("amount_gil must be greater than zero")
+	if req.AmountGil <= 0 || req.AmountGil > 100_000_000_000 {
+		return Transaction{}, errors.New("amount_gil must be between 1 and 100,000,000,000")
+	}
+	if len([]rune(strings.TrimSpace(req.Details))) > 500 {
+		return Transaction{}, errors.New("details must be at most 500 characters")
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
@@ -156,7 +200,7 @@ func NormalizeTransaction(req TransactionCreateRequest, actor string, now time.T
 		Details:        strings.TrimSpace(req.Details),
 		Source:         source,
 		CreatedBy:      strings.TrimSpace(actor),
-		CreatedAt:      now.UTC().Format(time.RFC3339),
+		CreatedAt:      now.Format(time.RFC3339),
 	}, nil
 }
 
@@ -368,7 +412,8 @@ func ComputeMembersAndLoans(
 		Status:      "All Clear",
 	}
 
-	todayUTC := now.UTC().Truncate(24 * time.Hour)
+	y, m, d := now.Date()
+	todayLocal := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 	for _, a := range byName {
 		s := a.summary
 		if totalDeposits > 0 {
@@ -380,10 +425,10 @@ func ComputeMembersAndLoans(
 			total.Status = "Has Arrears"
 			issuedTime, err := time.Parse("2006-01-02", a.lastLoanDt)
 			if err != nil {
-				issuedTime = todayUTC
+				issuedTime = todayLocal
 			}
 			dueTime := issuedTime.AddDate(0, 0, a.noIntDays)
-			overdueDays := int(todayUTC.Sub(dueTime).Hours() / 24)
+			overdueDays := int(todayLocal.Sub(dueTime).Hours() / 24)
 			if overdueDays < 0 {
 				overdueDays = 0
 			}

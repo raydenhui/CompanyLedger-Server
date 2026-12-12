@@ -2,10 +2,13 @@ package webhook
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -19,10 +22,43 @@ type Dispatcher struct {
 	wg     sync.WaitGroup
 }
 
-// NewDispatcher creates an async webhook dispatcher.
+func isDisallowedWebhookIP(ip net.IP) bool {
+	return ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+}
+
+// NewDispatcher creates an async webhook dispatcher with SSRF and redirect protections.
 func NewDispatcher() *Dispatcher {
+	dialer := &net.Dialer{Timeout: 4 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+			if err != nil {
+				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, errors.New("webhook host resolved no IP addresses")
+			}
+			for _, ip := range ips {
+				if isDisallowedWebhookIP(ip) {
+					return nil, errors.New("blocked webhook target IP")
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+		},
+	}
 	return &Dispatcher{
-		client: &http.Client{Timeout: 5 * time.Second},
+		client: &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -155,7 +191,7 @@ func buildEmbedPayload(title, desc string, color int, fields []map[string]any) [
 				"description": desc,
 				"color":       color,
 				"fields":      fields,
-				"timestamp":   time.Now().UTC().Format(time.RFC3339),
+				"timestamp":   time.Now().Format(time.RFC3339),
 				"footer":      map[string]string{"text": "CompanyLedger-Server"},
 			},
 		},

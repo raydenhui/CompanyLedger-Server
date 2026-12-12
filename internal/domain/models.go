@@ -8,6 +8,20 @@ type FCSettings struct {
 	PublicReadOnly      bool   `json:"public_readonly"`
 }
 
+// User represents an authenticated Web UI account bound to an optional in-game character.
+type User struct {
+	ID             int64  `json:"id"`
+	Username       string `json:"username"`
+	PasswordHash   string `json:"-"`
+	CharacterName  string `json:"character_name"`
+	Role           string `json:"role"`
+	IsActive       bool   `json:"is_active"`
+	SessionVersion int    `json:"-"`
+	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at"`
+	LastLoginAt    string `json:"last_login_at,omitempty"`
+}
+
 // Member represents a Free Company member in the ledger roster.
 type Member struct {
 	ID            int64  `json:"id"`
@@ -173,10 +187,12 @@ type SubmarineROI struct {
 
 // SubmarinesResponse combines ROI, fleet slots, latest stock, and recent voyages.
 type SubmarinesResponse struct {
-	ROI           SubmarineROI    `json:"roi"`
-	Fleet         []SubmarineSlot `json:"fleet"`
-	Stock         *StockSnapshot  `json:"stock"`
-	RecentVoyages []VoyageRecord  `json:"recent_voyages"`
+	ServerTime     string          `json:"server_time"`
+	ServerTimeUnix int64           `json:"server_time_unix"`
+	ROI            SubmarineROI    `json:"roi"`
+	Fleet          []SubmarineSlot `json:"fleet"`
+	Stock          *StockSnapshot  `json:"stock"`
+	RecentVoyages  []VoyageRecord  `json:"recent_voyages"`
 }
 
 // ExpenseBreakdownItem aggregates operating expenses by category.
