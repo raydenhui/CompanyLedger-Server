@@ -6,11 +6,56 @@ import (
 	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
-var datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+var (
+	datePattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	gilPattern  = regexp.MustCompile(`^\d+(?:\.\d+)?$`)
+)
+
+// ParseGil parses human-friendly Gil amounts such as "450k", "1.25m", "2b", or "1,500,000 Gil".
+func ParseGil(raw string) (int64, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(raw))
+	cleaned = strings.ReplaceAll(cleaned, ",", "")
+	cleaned = strings.ReplaceAll(cleaned, "_", "")
+	cleaned = strings.ReplaceAll(cleaned, " ", "")
+	cleaned = strings.TrimSuffix(cleaned, "gil")
+	if cleaned == "" {
+		return 0, errors.New("gil amount is required")
+	}
+	if strings.HasPrefix(cleaned, "-") {
+		return 0, errors.New("gil amount cannot be negative")
+	}
+	cleaned = strings.TrimPrefix(cleaned, "+")
+
+	mult := float64(1)
+	switch {
+	case strings.HasSuffix(cleaned, "b"):
+		mult = 1_000_000_000
+		cleaned = strings.TrimSuffix(cleaned, "b")
+	case strings.HasSuffix(cleaned, "m"):
+		mult = 1_000_000
+		cleaned = strings.TrimSuffix(cleaned, "m")
+	case strings.HasSuffix(cleaned, "k"):
+		mult = 1_000
+		cleaned = strings.TrimSuffix(cleaned, "k")
+	}
+	if !gilPattern.MatchString(cleaned) {
+		return 0, fmt.Errorf("invalid gil amount %q", raw)
+	}
+	val, err := strconv.ParseFloat(cleaned, 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, fmt.Errorf("invalid gil amount %q", raw)
+	}
+	scaled := math.Round(val * mult)
+	if scaled < 1 || scaled > 100_000_000_000 || math.IsInf(scaled, 0) {
+		return 0, errors.New("gil amount must be between 1 and 100,000,000,000")
+	}
+	return int64(scaled), nil
+}
 
 // NormalizeDate returns a validated YYYY-MM-DD date string, defaulting to today in now's location.
 func NormalizeDate(raw string, now time.Time) (string, error) {
@@ -229,6 +274,14 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 		FCName:           settings.FCName,
 		World:            settings.World,
 		TotalRecords:     len(orderedTxs),
+		SavingsGoalName:  settings.SavingsGoalName,
+		SavingsGoalGil:   settings.SavingsGoalGil,
+		Modules: ModuleFlags{
+			Submarines:  settings.EnableSubmarines,
+			Loans:       settings.EnableLoans,
+			Submissions: settings.EnableSubmissions,
+			Watchlist:   settings.EnableWatchlist,
+		},
 		LatestAudit:      latestAudit,
 		ExpenseBreakdown: []ExpenseBreakdownItem{},
 		BalanceHistory:   []BalancePoint{},
@@ -364,6 +417,7 @@ func ComputeMembersAndLoans(
 		a := &accum{
 			summary: MemberFinancialSummary{
 				Name:        key,
+				IsActive:    true,
 				LastDeposit: "-",
 				Status:      "Clear",
 			},
@@ -378,6 +432,7 @@ func ComputeMembersAndLoans(
 			a.summary.ID = m.ID
 			a.summary.Role = m.Role
 			a.summary.DiscordUserID = m.DiscordUserID
+			a.summary.IsActive = m.IsActive
 		}
 	}
 

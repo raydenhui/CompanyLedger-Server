@@ -1,11 +1,43 @@
 package domain
 
-// FCSettings holds mutable per-FC display and loan settings.
+// ModuleFlags toggles optional Web UI sections per Free Company.
+type ModuleFlags struct {
+	Submarines  bool `json:"submarines"`
+	Loans       bool `json:"loans"`
+	Submissions bool `json:"submissions"`
+	Watchlist   bool `json:"watchlist"`
+}
+
+// FCSettings holds mutable per-FC display, module, goal, and loan settings.
 type FCSettings struct {
-	FCName              string `json:"fc_name"`
-	World               string `json:"world"`
-	DefaultLoanDailyBps int64  `json:"default_loan_daily_bps"`
-	PublicReadOnly      bool   `json:"public_readonly"`
+	FCName               string `json:"fc_name"`
+	World                string `json:"world"`
+	DefaultLoanDailyBps  int64  `json:"default_loan_daily_bps"`
+	PublicReadOnly       bool   `json:"public_readonly"`
+	SavingsGoalName      string `json:"savings_goal_name"`
+	SavingsGoalGil       int64  `json:"savings_goal_gil"`
+	EnableSubmarines     bool   `json:"enable_submarines"`
+	EnableLoans          bool   `json:"enable_loans"`
+	EnableSubmissions    bool   `json:"enable_submissions"`
+	EnableWatchlist      bool   `json:"enable_watchlist"`
+	LowMRMThreshold      int    `json:"low_mrm_threshold"`
+	LowCeruleumThreshold int    `json:"low_ceruleum_threshold"`
+}
+
+// SettingsUpdateRequest uses pointer fields so partial callers never clobber unset options.
+type SettingsUpdateRequest struct {
+	FCName               *string `json:"fc_name,omitempty"`
+	World                *string `json:"world,omitempty"`
+	DefaultLoanDailyBps  *int64  `json:"default_loan_daily_bps,omitempty"`
+	PublicReadOnly       *bool   `json:"public_readonly,omitempty"`
+	SavingsGoalName      *string `json:"savings_goal_name,omitempty"`
+	SavingsGoalGil       *int64  `json:"savings_goal_gil,omitempty"`
+	EnableSubmarines     *bool   `json:"enable_submarines,omitempty"`
+	EnableLoans          *bool   `json:"enable_loans,omitempty"`
+	EnableSubmissions    *bool   `json:"enable_submissions,omitempty"`
+	EnableWatchlist      *bool   `json:"enable_watchlist,omitempty"`
+	LowMRMThreshold      *int    `json:"low_mrm_threshold,omitempty"`
+	LowCeruleumThreshold *int    `json:"low_ceruleum_threshold,omitempty"`
 }
 
 // User represents an authenticated Web UI account bound to an optional in-game character.
@@ -49,6 +81,8 @@ type Transaction struct {
 	Source         string `json:"source"`
 	CreatedBy      string `json:"created_by"`
 	CreatedAt      string `json:"created_at"`
+	UpdatedAt      string `json:"updated_at,omitempty"`
+	UpdatedBy      string `json:"updated_by,omitempty"`
 	DedupeKey      string `json:"-"`
 }
 
@@ -211,30 +245,34 @@ type BalancePoint struct {
 
 // OverviewResponse holds computed treasury KPIs and chart series.
 type OverviewResponse struct {
-	FCName                string                 `json:"fc_name"`
-	World                 string                 `json:"world"`
-	TotalRecords          int                    `json:"total_records"`
-	LastTransactionDate   string                 `json:"last_transaction_date"`
-	TotalAssetsGil        int64                  `json:"total_assets_gil"`
-	ChestBalanceGil       int64                  `json:"chest_balance_gil"`
-	MemberDepositsGil     int64                  `json:"member_deposits_gil"`
-	ContributingMembers   int                    `json:"contributing_members"`
-	OutstandingLoansGil   int64                  `json:"outstanding_loans_gil"`
-	ActiveLoanCount       int                    `json:"active_loan_count"`
-	OperatingIncomeGil    int64                  `json:"operating_income_gil"`
-	OperatingExpenseGil   int64                  `json:"operating_expense_gil"`
-	NetOperatingGil       int64                  `json:"net_operating_gil"`
-	PassThroughIncomeGil  int64                  `json:"pass_through_income_gil"`
-	PassThroughExpenseGil int64                  `json:"pass_through_expense_gil"`
-	HousingExpenseGil     int64                  `json:"housing_expense_gil"`
-	SubCapexGil           int64                  `json:"sub_capex_gil"`
-	SubRevenueGil         int64                  `json:"sub_revenue_gil"`
-	SubNetGil             int64                  `json:"sub_net_gil"`
-	HousingSubNetGil      int64                  `json:"housing_sub_net_gil"`
-	ReconciliationOK      bool                   `json:"reconciliation_ok"`
-	LatestAudit           *ChestAudit            `json:"latest_audit"`
-	ExpenseBreakdown      []ExpenseBreakdownItem `json:"expense_breakdown"`
-	BalanceHistory        []BalancePoint         `json:"balance_history"`
+	FCName                  string                 `json:"fc_name"`
+	World                   string                 `json:"world"`
+	TotalRecords            int                    `json:"total_records"`
+	LastTransactionDate     string                 `json:"last_transaction_date"`
+	TotalAssetsGil          int64                  `json:"total_assets_gil"`
+	ChestBalanceGil         int64                  `json:"chest_balance_gil"`
+	MemberDepositsGil       int64                  `json:"member_deposits_gil"`
+	ContributingMembers     int                    `json:"contributing_members"`
+	OutstandingLoansGil     int64                  `json:"outstanding_loans_gil"`
+	ActiveLoanCount         int                    `json:"active_loan_count"`
+	OperatingIncomeGil      int64                  `json:"operating_income_gil"`
+	OperatingExpenseGil     int64                  `json:"operating_expense_gil"`
+	NetOperatingGil         int64                  `json:"net_operating_gil"`
+	PassThroughIncomeGil    int64                  `json:"pass_through_income_gil"`
+	PassThroughExpenseGil   int64                  `json:"pass_through_expense_gil"`
+	HousingExpenseGil       int64                  `json:"housing_expense_gil"`
+	SubCapexGil             int64                  `json:"sub_capex_gil"`
+	SubRevenueGil           int64                  `json:"sub_revenue_gil"`
+	SubNetGil               int64                  `json:"sub_net_gil"`
+	HousingSubNetGil        int64                  `json:"housing_sub_net_gil"`
+	ReconciliationOK        bool                   `json:"reconciliation_ok"`
+	SavingsGoalName         string                 `json:"savings_goal_name,omitempty"`
+	SavingsGoalGil          int64                  `json:"savings_goal_gil"`
+	PendingSubmissionsCount int                    `json:"pending_submissions_count"`
+	Modules                 ModuleFlags            `json:"modules"`
+	LatestAudit             *ChestAudit            `json:"latest_audit"`
+	ExpenseBreakdown        []ExpenseBreakdownItem `json:"expense_breakdown"`
+	BalanceHistory          []BalancePoint         `json:"balance_history"`
 }
 
 // MemberFinancialSummary mirrors per-member contribution and loan totals.
@@ -243,6 +281,7 @@ type MemberFinancialSummary struct {
 	Name          string  `json:"name"`
 	Role          string  `json:"role,omitempty"`
 	DiscordUserID string  `json:"discord_user_id,omitempty"`
+	IsActive      bool    `json:"is_active"`
 	TotalDeposit  int64   `json:"total_deposit_gil"`
 	SharePercent  float64 `json:"share_percent"`
 	DepositCount  int     `json:"deposit_count"`
@@ -294,4 +333,125 @@ type WebhookEndpoint struct {
 	MinDeltaGil       int64  `json:"min_delta_gil"`
 	NotifyOnSubReturn bool   `json:"notify_on_sub_return"`
 	CreatedAt         string `json:"created_at"`
+}
+
+// PendingSubmission represents a player-submitted transaction waiting for officer approval.
+type PendingSubmission struct {
+	ID                    int64  `json:"id"`
+	SubmittedByUserID     int64  `json:"submitted_by_user_id"`
+	SubmittedByName       string `json:"submitted_by_name"`
+	TxDate                string `json:"tx_date"`
+	Kind                  string `json:"kind"`
+	Category              string `json:"category"`
+	Scope                 string `json:"scope"`
+	MemberName            string `json:"member_name"`
+	AmountGil             int64  `json:"amount_gil"`
+	NoInterestDays        int    `json:"no_interest_days"`
+	Details               string `json:"details"`
+	Status                string `json:"status"`
+	ReviewedBy            string `json:"reviewed_by,omitempty"`
+	ReviewedAt            string `json:"reviewed_at,omitempty"`
+	ReviewNote            string `json:"review_note,omitempty"`
+	ApprovedTransactionID *int64 `json:"approved_transaction_id,omitempty"`
+	CreatedAt             string `json:"created_at"`
+}
+
+// ChestResource represents a tracked shared Free Company Chest item or reserve.
+type ChestResource struct {
+	ID             int64  `json:"id"`
+	Name           string `json:"name"`
+	Category       string `json:"category"`
+	Quantity       int    `json:"quantity"`
+	TargetQuantity int    `json:"target_quantity"`
+	Unit           string `json:"unit"`
+	ChestTab       string `json:"chest_tab"`
+	Notes          string `json:"notes"`
+	UpdatedBy      string `json:"updated_by"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// CharacterSelfSummary holds the signed-in user's bound character ledger summary.
+type CharacterSelfSummary struct {
+	CharacterName      string                  `json:"character_name"`
+	Member             *MemberFinancialSummary `json:"member,omitempty"`
+	ActiveLoans        []ActiveLoanSummary     `json:"active_loans"`
+	RecentTransactions []Transaction           `json:"recent_transactions"`
+	PendingSubmissions int                     `json:"pending_submissions"`
+}
+
+// SubmarineUpsertRequest updates or dispatches a submarine slot manually from Web UI / Discord.
+type SubmarineUpsertRequest struct {
+	Name            string `json:"name"`
+	Rank            int    `json:"rank"`
+	BuildCode       string `json:"build_code"`
+	RouteCode       string `json:"route_code"`
+	ReturnTimeUnix  int64  `json:"return_time_unix"`
+	DurationMinutes int    `json:"duration_minutes"`
+	EstGilPerCycle  int64  `json:"est_gil_per_cycle"`
+	Notes           string `json:"notes"`
+}
+
+// ManualVoyageRequest records a completed submersible voyage (and optional income entry) without a plugin.
+type ManualVoyageRequest struct {
+	RouteCode              string `json:"route_code"`
+	SalvagedAccessoriesGil int64  `json:"salvaged_accessories_gil"`
+	TotalVendorGil         int64  `json:"total_vendor_gil"`
+	LootSummary            string `json:"loot_summary"`
+	LogIncome              bool   `json:"log_income"`
+	NextDurationMinutes    int    `json:"next_duration_minutes"`
+}
+
+// ManualStockRequest records workshop consumables (absolute values or deltas) with optional expense entry.
+type ManualStockRequest struct {
+	ChestMRM       *int   `json:"chest_mrm,omitempty"`
+	BagMRM         *int   `json:"bag_mrm,omitempty"`
+	ChestCeruleum  *int   `json:"chest_ceruleum,omitempty"`
+	BagCeruleum    *int   `json:"bag_ceruleum,omitempty"`
+	FCCredits      *int   `json:"fc_credits,omitempty"`
+	DeltaMRM       int    `json:"delta_mrm,omitempty"`
+	DeltaCeruleum  int    `json:"delta_ceruleum,omitempty"`
+	DeltaFCCredits int    `json:"delta_fc_credits,omitempty"`
+	ExpenseGil     int64  `json:"expense_gil,omitempty"`
+	ExpenseDetails string `json:"expense_details,omitempty"`
+	CapturedBy     string `json:"captured_by,omitempty"`
+}
+
+// LocalBackupImportRequest imports standalone CompanyLedger LocalLedgerData JSON exports.
+type LocalBackupImportRequest struct {
+	Transactions []struct {
+		TxDate         string `json:"TxDate"`
+		Kind           any    `json:"Kind"`
+		Scope          string `json:"Scope"`
+		Category       string `json:"Category"`
+		MemberName     string `json:"MemberName"`
+		AmountGil      int64  `json:"AmountGil"`
+		NoInterestDays int    `json:"NoInterestDays"`
+		Details        string `json:"Details"`
+		CreatedAtUtc   string `json:"CreatedAtUtc"`
+	} `json:"Transactions"`
+	Audits []struct {
+		AuditedAtUtc string `json:"AuditedAtUtc"`
+		AuditDate    string `json:"AuditDate"`
+		AuditedBy    string `json:"AuditedBy"`
+		ActualGil    int64  `json:"ActualGil"`
+		Notes        string `json:"Notes"`
+	} `json:"Audits"`
+	Voyages []struct {
+		SlotIndex              int              `json:"SlotIndex"`
+		SubmarineName          string           `json:"SubmarineName"`
+		CompletedAtUtc         string           `json:"CompletedAtUtc"`
+		ReturnTimeUnix         int64            `json:"ReturnTimeUnix"`
+		RouteCode              string           `json:"RouteCode"`
+		SalvagedAccessoriesGil int64            `json:"SalvagedAccessoriesGil"`
+		TotalVendorGil         int64            `json:"TotalVendorGil"`
+		DedupeKey              string           `json:"DedupeKey"`
+		Loot                   []VoyageLootItem `json:"Loot"`
+	} `json:"Voyages"`
+	StockHistory []struct {
+		CapturedAtUtc string `json:"CapturedAtUtc"`
+		ChestMrm      int    `json:"ChestMrm"`
+		BagMrm        int    `json:"BagMrm"`
+		ChestCeruleum int    `json:"ChestCeruleum"`
+		BagCeruleum   int    `json:"BagCeruleum"`
+	} `json:"StockHistory"`
 }

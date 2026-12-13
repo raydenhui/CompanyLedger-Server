@@ -127,7 +127,7 @@ func TestEmbeddedI18nCompleteness(t *testing.T) {
 	}
 
 	// Verify view title/sub keys referenced dynamically via view.<name>.title/sub
-	for _, v := range []string{"dashboard", "ledger", "members", "audits", "submarines", "settings"} {
+	for _, v := range []string{"overview", "treasury", "workshop", "members", "settings"} {
 		for _, suffix := range []string{"title", "sub"} {
 			key := fmt.Sprintf("view.%s.%s", v, suffix)
 			if _, ok := enDict[key]; !ok {

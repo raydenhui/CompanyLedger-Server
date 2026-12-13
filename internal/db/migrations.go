@@ -182,6 +182,62 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE INDEX IF NOT EXISTS idx_users_character_name ON users(character_name COLLATE NOCASE);
 `,
 	},
+	{
+		version: 3,
+		sql: `
+ALTER TABLE fc_settings ADD COLUMN savings_goal_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE fc_settings ADD COLUMN savings_goal_gil INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE fc_settings ADD COLUMN enable_submarines INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fc_settings ADD COLUMN enable_loans INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fc_settings ADD COLUMN enable_submissions INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fc_settings ADD COLUMN enable_watchlist INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE fc_settings ADD COLUMN low_mrm_threshold INTEGER NOT NULL DEFAULT 200;
+ALTER TABLE fc_settings ADD COLUMN low_ceruleum_threshold INTEGER NOT NULL DEFAULT 200;
+
+ALTER TABLE transactions ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE transactions ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS pending_submissions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	submitted_by_user_id INTEGER NOT NULL DEFAULT 0,
+	submitted_by_name TEXT NOT NULL,
+	tx_date TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	category TEXT NOT NULL,
+	scope TEXT NOT NULL,
+	member_name TEXT NOT NULL DEFAULT '',
+	amount_gil INTEGER NOT NULL,
+	no_interest_days INTEGER NOT NULL DEFAULT 0,
+	details TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	reviewed_by TEXT NOT NULL DEFAULT '',
+	reviewed_at TEXT NOT NULL DEFAULT '',
+	review_note TEXT NOT NULL DEFAULT '',
+	approved_transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+	created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_submissions_status ON pending_submissions(status, id DESC);
+
+CREATE TABLE IF NOT EXISTS chest_resources (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	category TEXT NOT NULL DEFAULT 'Workshop',
+	quantity INTEGER NOT NULL DEFAULT 0,
+	target_quantity INTEGER NOT NULL DEFAULT 0,
+	unit TEXT NOT NULL DEFAULT 'pcs',
+	chest_tab TEXT NOT NULL DEFAULT '',
+	notes TEXT NOT NULL DEFAULT '',
+	updated_by TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_state (
+	alert_key TEXT PRIMARY KEY,
+	fired_at TEXT NOT NULL
+);
+`,
+	},
 }
 
 func (s *Store) migrate() error {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -40,6 +41,10 @@ func main() {
 	dispatcher := webhook.NewDispatcher()
 	api := httpapi.New(cfg, store, dispatcher, secret)
 
+	alertCtx, stopAlerts := context.WithCancel(context.Background())
+	defer stopAlerts()
+	go runAlertLoop(alertCtx, store, dispatcher)
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           api.Handler(),
@@ -67,8 +72,55 @@ func main() {
 		log.Printf("received %s, shutting down...", sig)
 	}
 
+	stopAlerts()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)
 	dispatcher.Wait()
+}
+
+func runAlertLoop(ctx context.Context, store *db.Store, dispatcher *webhook.Dispatcher) {
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+
+	checkOnce := func() {
+		settings, err := store.GetSettings()
+		if err != nil {
+			return
+		}
+		hooks, err := store.ListWebhooks()
+		if err != nil || len(hooks) == 0 {
+			return
+		}
+		now := time.Now()
+		if settings.EnableSubmarines {
+			if fleet, ferr := store.ListSubmarines(); ferr == nil {
+				for _, sub := range fleet {
+					if sub.ReturnTimeUnix > 0 && sub.ReturnTimeUnix <= now.Unix() {
+						key := fmt.Sprintf("subret:%d:%d", sub.SlotIndex, sub.ReturnTimeUnix)
+						if claimed, cerr := store.TryClaimAlertKey(key, now); cerr == nil && claimed {
+							dispatcher.NotifySubmarineReturn(settings.FCName, hooks, sub)
+						}
+					}
+				}
+			}
+			if settings.LowMRMThreshold > 0 {
+				if stock, serr := store.LatestStockSnapshot(); serr == nil && stock != nil && stock.TotalMRM < settings.LowMRMThreshold {
+					key := fmt.Sprintf("lowmrm:%d:%d:%s", stock.ID, settings.LowMRMThreshold, now.Format("2006-01-02"))
+					if claimed, cerr := store.TryClaimAlertKey(key, now); cerr == nil && claimed {
+						dispatcher.NotifyLowStock(settings.FCName, hooks, *stock, settings.LowMRMThreshold)
+					}
+				}
+			}
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			checkOnce()
+		}
+	}
 }

@@ -114,3 +114,33 @@ func TestSessionAndPasswordAndMasking(t *testing.T) {
 		t.Fatalf("unexpected masked webhook: %s", masked)
 	}
 }
+
+func TestParseGilShorthand(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"500000", 500000, true},
+		{"1,250,000 Gil", 1250000, true},
+		{"450k", 450000, true},
+		{"1.5m", 1500000, true},
+		{"2b", 2000000000, true},
+		{" 750 K ", 750000, true},
+		{"0", 0, false},
+		{"", 0, false},
+		{"-500k", 0, false},
+		{"abc", 0, false},
+		{"999999999b", 0, false},
+	}
+	for _, tc := range cases {
+		got, err := ParseGil(tc.in)
+		if tc.ok {
+			if err != nil || got != tc.want {
+				t.Errorf("ParseGil(%q) = (%d, %v), want (%d, nil)", tc.in, got, err, tc.want)
+			}
+		} else if err == nil {
+			t.Errorf("ParseGil(%q) succeeded (%d), want error", tc.in, got)
+		}
+	}
+}

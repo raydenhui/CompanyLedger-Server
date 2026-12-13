@@ -98,26 +98,44 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("POST /api/v1/webhooks", s.require(capAdminOnly, s.handleCreateWebhook))
 	m.HandleFunc("DELETE /api/v1/webhooks/{id}", s.require(capAdminOnly, s.handleDeleteWebhook))
 
-	// Overview, members, transactions
+	// Overview, members, transactions, personal summary
 	m.HandleFunc("GET /api/v1/overview", s.require(capRead, s.handleOverview))
+	m.HandleFunc("GET /api/v1/me/summary", s.require(capSessionUser, s.handleMySummary))
 	m.HandleFunc("GET /api/v1/members", s.require(capRead, s.handleListMembers))
 	m.HandleFunc("POST /api/v1/members", s.require(capOfficerWrite, s.handleUpsertMember))
 	m.HandleFunc("DELETE /api/v1/members/{id}", s.require(capOfficerWrite, s.handleDeleteMember))
 	m.HandleFunc("GET /api/v1/transactions", s.require(capRead, s.handleListTransactions))
 	m.HandleFunc("POST /api/v1/transactions", s.require(capLedgerWrite, s.handleCreateTransaction))
+	m.HandleFunc("PUT /api/v1/transactions/{id}", s.require(capOfficerWrite, s.handleUpdateTransaction))
 	m.HandleFunc("DELETE /api/v1/transactions/{id}", s.require(capOfficerWrite, s.handleDeleteTransaction))
 
-	// Audits, Gil deltas, submarines, voyages
+	// Member submission & officer approval queue
+	m.HandleFunc("GET /api/v1/submissions", s.require(capRead, s.handleListSubmissions))
+	m.HandleFunc("POST /api/v1/submissions", s.require(capSessionUser, s.handleCreateSubmission))
+	m.HandleFunc("POST /api/v1/submissions/{id}/approve", s.require(capLedgerWrite, s.handleApproveSubmission))
+	m.HandleFunc("POST /api/v1/submissions/{id}/reject", s.require(capLedgerWrite, s.handleRejectSubmission))
+	m.HandleFunc("DELETE /api/v1/submissions/{id}", s.require(capSessionUser, s.handleDeleteSubmission))
+
+	// Audits, Gil deltas, submarines, manual workshop, stock & resources watchlist
 	m.HandleFunc("GET /api/v1/audits", s.require(capRead, s.handleListAudits))
 	m.HandleFunc("POST /api/v1/audits", s.require(capLedgerWrite, s.handleCreateAudit))
 	m.HandleFunc("GET /api/v1/chest/deltas", s.require(capRead, s.handleListDeltas))
 	m.HandleFunc("POST /api/v1/chest/deltas", s.require(capTelemetryWrite, s.handleCreateDelta))
 	m.HandleFunc("GET /api/v1/submarines", s.require(capRead, s.handleGetSubmarines))
 	m.HandleFunc("PUT /api/v1/submarines/sync", s.require(capTelemetryWrite, s.handleSyncSubmarines))
+	m.HandleFunc("PUT /api/v1/submarines/{slot}", s.require(capLedgerWrite, s.handleUpsertSubmarineSlot))
+	m.HandleFunc("DELETE /api/v1/submarines/{slot}", s.require(capOfficerWrite, s.handleDeleteSubmarineSlot))
+	m.HandleFunc("POST /api/v1/submarines/{slot}/voyage", s.require(capLedgerWrite, s.handleManualVoyage))
+	m.HandleFunc("POST /api/v1/stock", s.require(capLedgerWrite, s.handleManualStock))
 	m.HandleFunc("GET /api/v1/voyages", s.require(capRead, s.handleListVoyages))
+	m.HandleFunc("GET /api/v1/resources", s.require(capRead, s.handleListResources))
+	m.HandleFunc("POST /api/v1/resources", s.require(capLedgerWrite, s.handleCreateResource))
+	m.HandleFunc("PUT /api/v1/resources/{id}", s.require(capLedgerWrite, s.handleUpdateResource))
+	m.HandleFunc("DELETE /api/v1/resources/{id}", s.require(capOfficerWrite, s.handleDeleteResource))
 
-	// CSV import / export
+	// CSV / local backup import & export
 	m.HandleFunc("POST /api/v1/import/csv", s.require(capAdminOnly, s.handleImportCSV))
+	m.HandleFunc("POST /api/v1/import/local-json", s.require(capAdminOnly, s.handleImportLocalBackup))
 	m.HandleFunc("GET /api/v1/export/transactions.csv", s.require(capRead, s.handleExportCSV))
 
 	// Embedded Web UI static assets & SPA fallback
