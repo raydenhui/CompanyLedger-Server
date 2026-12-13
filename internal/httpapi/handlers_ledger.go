@@ -26,7 +26,13 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load audit")
 		return
 	}
-	writeJSON(w, http.StatusOK, domain.ComputeOverview(settings, txs, audit))
+	ov := domain.ComputeOverview(settings, txs, audit)
+	if settings.EnableSubmissions {
+		if cnt, cerr := s.store.CountPendingSubmissions(); cerr == nil {
+			ov.PendingSubmissionsCount = cnt
+		}
+	}
+	writeJSON(w, http.StatusOK, ov)
 }
 
 func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
@@ -225,6 +231,35 @@ func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusCreated, saved)
+}
+
+func (s *Server) handleUpdateTransaction(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var req domain.TransactionCreateRequest
+	if status, err := decodeJSON(w, r, &req, 256<<10); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	authCtx := getAuth(r)
+	norm, err := domain.NormalizeTransaction(req, authCtx.Name, s.now())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updated, err := s.store.UpdateTransaction(id, norm, authCtx.Name, s.now())
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "transaction not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to update transaction")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeleteTransaction(w http.ResponseWriter, r *http.Request) {

@@ -66,23 +66,42 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 
+	pendingCount := 0
+	if authCtx.Authenticated && (authCtx.Role == "admin" || authCtx.Role == "officer") && settings.EnableSubmissions {
+		if cnt, cerr := s.store.CountPendingSubmissions(); cerr == nil {
+			pendingCount = cnt
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated":         authCtx.Authenticated,
-		"setup_required":        hash == "",
-		"role":                  authCtx.Role,
-		"auth_type":             authCtx.AuthType,
-		"user":                  authCtx.Name,
-		"user_id":               authCtx.UserID,
-		"username":              authCtx.Username,
-		"character_name":        authCtx.CharacterName,
-		"fc_name":               settings.FCName,
-		"world":                 settings.World,
-		"discord_oauth_enabled": s.cfg.DiscordEnabled(),
-		"public_readonly":       settings.PublicReadOnly,
-		"registration_enabled":  inviteCode != "",
-		"server_time":           now.Format(time.RFC3339),
-		"server_time_unix":      now.Unix(),
-		"server_tz":             formatServerTZ(now),
+		"authenticated":             authCtx.Authenticated,
+		"setup_required":            hash == "",
+		"role":                      authCtx.Role,
+		"auth_type":                 authCtx.AuthType,
+		"user":                      authCtx.Name,
+		"user_id":                   authCtx.UserID,
+		"username":                  authCtx.Username,
+		"character_name":            authCtx.CharacterName,
+		"fc_name":                   settings.FCName,
+		"world":                     settings.World,
+		"discord_oauth_enabled":     s.cfg.DiscordEnabled(),
+		"public_readonly":           settings.PublicReadOnly,
+		"registration_enabled":      inviteCode != "",
+		"savings_goal_name":         settings.SavingsGoalName,
+		"savings_goal_gil":          settings.SavingsGoalGil,
+		"default_loan_daily_bps":    settings.DefaultLoanDailyBps,
+		"low_mrm_threshold":         settings.LowMRMThreshold,
+		"low_ceruleum_threshold":    settings.LowCeruleumThreshold,
+		"pending_submissions_count": pendingCount,
+		"modules": domain.ModuleFlags{
+			Submarines:  settings.EnableSubmarines,
+			Loans:       settings.EnableLoans,
+			Submissions: settings.EnableSubmissions,
+			Watchlist:   settings.EnableWatchlist,
+		},
+		"server_time":      now.Format(time.RFC3339),
+		"server_time_unix": now.Unix(),
+		"server_tz":        formatServerTZ(now),
 	})
 }
 
@@ -678,17 +697,69 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var in domain.FCSettings
+	var in domain.SettingsUpdateRequest
 	if status, err := decodeJSON(w, r, &in, 64<<10); err != nil {
 		writeError(w, status, err.Error())
 		return
 	}
-	if utf8.RuneCountInString(strings.TrimSpace(in.FCName)) > 80 ||
-		utf8.RuneCountInString(strings.TrimSpace(in.World)) > 80 {
-		writeError(w, http.StatusBadRequest, "fc_name and world must be at most 80 characters")
+	cur, err := s.store.GetSettings()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load settings")
 		return
 	}
-	updated, err := s.store.UpdateSettings(in)
+	if in.FCName != nil {
+		if utf8.RuneCountInString(strings.TrimSpace(*in.FCName)) > 80 {
+			writeError(w, http.StatusBadRequest, "fc_name must be at most 80 characters")
+			return
+		}
+		cur.FCName = *in.FCName
+	}
+	if in.World != nil {
+		if utf8.RuneCountInString(strings.TrimSpace(*in.World)) > 80 {
+			writeError(w, http.StatusBadRequest, "world must be at most 80 characters")
+			return
+		}
+		cur.World = *in.World
+	}
+	if in.DefaultLoanDailyBps != nil {
+		cur.DefaultLoanDailyBps = *in.DefaultLoanDailyBps
+	}
+	if in.PublicReadOnly != nil {
+		cur.PublicReadOnly = *in.PublicReadOnly
+	}
+	if in.SavingsGoalName != nil {
+		if utf8.RuneCountInString(strings.TrimSpace(*in.SavingsGoalName)) > 80 {
+			writeError(w, http.StatusBadRequest, "savings_goal_name must be at most 80 characters")
+			return
+		}
+		cur.SavingsGoalName = *in.SavingsGoalName
+	}
+	if in.SavingsGoalGil != nil {
+		if *in.SavingsGoalGil < 0 || *in.SavingsGoalGil > 100_000_000_000 {
+			writeError(w, http.StatusBadRequest, "savings_goal_gil must be between 0 and 100,000,000,000")
+			return
+		}
+		cur.SavingsGoalGil = *in.SavingsGoalGil
+	}
+	if in.EnableSubmarines != nil {
+		cur.EnableSubmarines = *in.EnableSubmarines
+	}
+	if in.EnableLoans != nil {
+		cur.EnableLoans = *in.EnableLoans
+	}
+	if in.EnableSubmissions != nil {
+		cur.EnableSubmissions = *in.EnableSubmissions
+	}
+	if in.EnableWatchlist != nil {
+		cur.EnableWatchlist = *in.EnableWatchlist
+	}
+	if in.LowMRMThreshold != nil {
+		cur.LowMRMThreshold = *in.LowMRMThreshold
+	}
+	if in.LowCeruleumThreshold != nil {
+		cur.LowCeruleumThreshold = *in.LowCeruleumThreshold
+	}
+	updated, err := s.store.UpdateSettings(cur)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save settings")
 		return

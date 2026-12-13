@@ -249,8 +249,11 @@ func (s *Server) checkCSRFAndContentType(r *http.Request) (int, string) {
 
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 		p := r.URL.Path
-		if p != "/api/v1/import/csv" && p != "/api/v1/auth/logout" && p != "/api/v1/invite-code/rotate" {
-			ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+		ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+		isEmptySubmissionAction := strings.HasPrefix(p, "/api/v1/submissions/") &&
+			(strings.HasSuffix(p, "/approve") || strings.HasSuffix(p, "/reject")) &&
+			ct == "" && r.ContentLength <= 0
+		if p != "/api/v1/import/csv" && p != "/api/v1/auth/logout" && p != "/api/v1/invite-code/rotate" && !isEmptySubmissionAction {
 			mediaType, _, err := mime.ParseMediaType(ct)
 			if err != nil || mediaType != "application/json" {
 				return http.StatusUnsupportedMediaType, "content-type application/json is required"

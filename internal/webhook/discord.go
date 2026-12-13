@@ -157,6 +157,71 @@ func (d *Dispatcher) NotifyDelta(fcName string, endpoints []domain.WebhookEndpoi
 	}
 }
 
+// NotifySubmarineReturn posts when a tracked submersible timer reaches return time.
+func (d *Dispatcher) NotifySubmarineReturn(fcName string, endpoints []domain.WebhookEndpoint, sub domain.SubmarineSlot) {
+	fields := []map[string]any{
+		{"name": "Slot", "value": fmt.Sprintf("Sub %d", sub.SlotIndex), "inline": true},
+		{"name": "Submarine", "value": emptyDefault(sub.Name, fmt.Sprintf("Sub %d", sub.SlotIndex)), "inline": true},
+		{"name": "Route", "value": emptyDash(sub.RouteCode), "inline": true},
+	}
+	payload := buildEmbedPayload(
+		fmt.Sprintf("%s — Submersible Returned", emptyDefault(fcName, "Free Company")),
+		fmt.Sprintf("**%s** has returned from voyage.", emptyDefault(sub.Name, fmt.Sprintf("Sub %d", sub.SlotIndex))),
+		0x1ABC9C,
+		fields,
+	)
+	for _, ep := range endpoints {
+		if ep.NotifyOnSubReturn {
+			d.postAsync(ep.ID, ep.URL, payload)
+		}
+	}
+}
+
+// NotifyLowStock posts when workshop MRM stock drops below threshold.
+func (d *Dispatcher) NotifyLowStock(fcName string, endpoints []domain.WebhookEndpoint, stock domain.StockSnapshot, threshold int) {
+	fields := []map[string]any{
+		{"name": "Total MRM", "value": fmt.Sprintf("%d", stock.TotalMRM), "inline": true},
+		{"name": "Repair Cycles Left", "value": fmt.Sprintf("%d", stock.FullRepairsLeft), "inline": true},
+		{"name": "Ceruleum Tanks", "value": fmt.Sprintf("%d", stock.TotalCeruleum), "inline": true},
+	}
+	payload := buildEmbedPayload(
+		fmt.Sprintf("%s — Low Workshop Stock", emptyDefault(fcName, "Free Company")),
+		fmt.Sprintf("Magitek Repair Materials below threshold (**%d**).", threshold),
+		0xF39C12,
+		fields,
+	)
+	for _, ep := range endpoints {
+		if ep.NotifyOnAudit || ep.NotifyOnSubReturn {
+			d.postAsync(ep.ID, ep.URL, payload)
+		}
+	}
+}
+
+// NotifySubmission posts when a player submits a financial entry for officer review.
+func (d *Dispatcher) NotifySubmission(fcName string, endpoints []domain.WebhookEndpoint, subm domain.PendingSubmission) {
+	fields := []map[string]any{
+		{"name": "Submitted By", "value": emptyDash(subm.SubmittedByName), "inline": true},
+		{"name": "Type", "value": subm.Kind, "inline": true},
+		{"name": "Amount", "value": formatGil(subm.AmountGil) + " Gil", "inline": true},
+		{"name": "Category", "value": emptyDash(subm.Category), "inline": true},
+		{"name": "Date", "value": subm.TxDate, "inline": true},
+	}
+	if subm.Details != "" {
+		fields = append(fields, map[string]any{"name": "Details", "value": subm.Details, "inline": false})
+	}
+	payload := buildEmbedPayload(
+		fmt.Sprintf("%s — Pending Member Submission", emptyDefault(fcName, "Free Company")),
+		"Review and approve or reject in CompanyLedger Web UI or Discord.",
+		0x3498DB,
+		fields,
+	)
+	for _, ep := range endpoints {
+		if ep.NotifyOnTx {
+			d.postAsync(ep.ID, ep.URL, payload)
+		}
+	}
+}
+
 func (d *Dispatcher) postAsync(endpointID int64, url string, payload []byte) {
 	if url == "" || len(payload) == 0 {
 		return

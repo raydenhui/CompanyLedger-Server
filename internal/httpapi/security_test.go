@@ -838,3 +838,68 @@ func TestTimezone_ServerLocalStorageAndSubmarineTimestamps(t *testing.T) {
 		t.Errorf("tx created_at = %v, want +08:00", firstTx["created_at"])
 	}
 }
+
+func TestSecurity_RedesignEndpointsRBAC(t *testing.T) {
+	srv, _, h, adminCookies := setupSecurityServer(t)
+	_ = srv
+
+	// Seed a transaction, submission, and watchlist item
+	txRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "income", "category": "Others", "amount_gil": 1000,
+	}, adminCookies, "")
+	var tx domain.Transaction
+	_ = json.Unmarshal(txRec.Body.Bytes(), &tx)
+
+	// Create two regular member accounts
+	for _, u := range []map[string]any{
+		{"username": "member_a", "password": "member-a-secret", "character_name": "Member One", "role": "member"},
+		{"username": "member_b", "password": "member-b-secret", "character_name": "Member Two", "role": "member"},
+	} {
+		if r := doReq(t, h, http.MethodPost, "/api/v1/users", u, adminCookies, ""); r.Code != http.StatusCreated {
+			t.Fatalf("create user %v = %d", u["username"], r.Code)
+		}
+	}
+	cookiesA := doReq(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "member_a", "password": "member-a-secret"}, nil, "").Result().Cookies()
+	cookiesB := doReq(t, h, http.MethodPost, "/api/v1/auth/login", map[string]any{"username": "member_b", "password": "member-b-secret"}, nil, "").Result().Cookies()
+
+	subRec := doReq(t, h, http.MethodPost, "/api/v1/submissions", map[string]any{
+		"kind": "deposit", "amount_gil": 50000,
+	}, cookiesA, "")
+	if subRec.Code != http.StatusCreated {
+		t.Fatalf("member_a submission = %d", subRec.Code)
+	}
+	var subm domain.PendingSubmission
+	_ = json.Unmarshal(subRec.Body.Bytes(), &subm)
+
+	// Readonly members must be rejected from all officer/admin mutations and cannot delete another member's submission
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodPut, fmt.Sprintf("/api/v1/transactions/%d", tx.ID), map[string]any{"kind": "income", "amount_gil": 9999}},
+		{http.MethodPost, fmt.Sprintf("/api/v1/submissions/%d/approve", subm.ID), nil},
+		{http.MethodPost, fmt.Sprintf("/api/v1/submissions/%d/reject", subm.ID), map[string]any{"review_note": "nope"}},
+		{http.MethodDelete, fmt.Sprintf("/api/v1/submissions/%d", subm.ID), nil},
+		{http.MethodPut, "/api/v1/submarines/1", map[string]any{"name": "Hack"}},
+		{http.MethodDelete, "/api/v1/submarines/1", nil},
+		{http.MethodPost, "/api/v1/submarines/1/voyage", map[string]any{"salvaged_accessories_gil": 100}},
+		{http.MethodPost, "/api/v1/stock", map[string]any{"delta_mrm": 10}},
+		{http.MethodPost, "/api/v1/resources", map[string]any{"name": "Onion", "quantity": 5}},
+		{http.MethodPut, "/api/v1/resources/1", map[string]any{"delta_quantity": 1}},
+		{http.MethodDelete, "/api/v1/resources/1", nil},
+		{http.MethodPost, "/api/v1/import/local-json", map[string]any{"Transactions": []any{}}},
+	} {
+		if r := doReq(t, h, tc.method, tc.path, tc.body, cookiesB, ""); r.Code != http.StatusForbidden {
+			t.Errorf("member_b %s %s = %d, want 403", tc.method, tc.path, r.Code)
+		}
+	}
+
+	// Disabling submissions module blocks new member submissions
+	_ = doReq(t, h, http.MethodPut, "/api/v1/settings", map[string]any{"enable_submissions": false}, adminCookies, "")
+	if r := doReq(t, h, http.MethodPost, "/api/v1/submissions", map[string]any{
+		"kind": "deposit", "amount_gil": 50000,
+	}, cookiesA, ""); r.Code != http.StatusForbidden {
+		t.Fatalf("submission while disabled = %d, want 403", r.Code)
+	}
+}

@@ -64,12 +64,24 @@ func (s *Store) SetAdminPasswordHash(hash string) error {
 // GetSettings returns the current FC settings.
 func (s *Store) GetSettings() (domain.FCSettings, error) {
 	var out domain.FCSettings
-	var pub int
+	var pub, enSub, enLoan, enSubm, enWatch int
 	err := s.sql.QueryRow(`
-		SELECT fc_name, world, default_loan_daily_bps, public_readonly
+		SELECT fc_name, world, default_loan_daily_bps, public_readonly,
+		       savings_goal_name, savings_goal_gil,
+		       enable_submarines, enable_loans, enable_submissions, enable_watchlist,
+		       low_mrm_threshold, low_ceruleum_threshold
 		FROM fc_settings WHERE id = 1
-	`).Scan(&out.FCName, &out.World, &out.DefaultLoanDailyBps, &pub)
+	`).Scan(
+		&out.FCName, &out.World, &out.DefaultLoanDailyBps, &pub,
+		&out.SavingsGoalName, &out.SavingsGoalGil,
+		&enSub, &enLoan, &enSubm, &enWatch,
+		&out.LowMRMThreshold, &out.LowCeruleumThreshold,
+	)
 	out.PublicReadOnly = pub != 0
+	out.EnableSubmarines = enSub != 0
+	out.EnableLoans = enLoan != 0
+	out.EnableSubmissions = enSubm != 0
+	out.EnableWatchlist = enWatch != 0
 	return out, err
 }
 
@@ -82,16 +94,44 @@ func (s *Store) UpdateSettings(in domain.FCSettings) (domain.FCSettings, error) 
 	bps := in.DefaultLoanDailyBps
 	if bps < 0 {
 		bps = 0
+	} else if bps > 10000 {
+		bps = 10000
 	}
-	pub := 0
-	if in.PublicReadOnly {
-		pub = 1
+	goalGil := in.SavingsGoalGil
+	if goalGil < 0 {
+		goalGil = 0
+	} else if goalGil > 100_000_000_000 {
+		goalGil = 100_000_000_000
+	}
+	mrmThresh := in.LowMRMThreshold
+	if mrmThresh < 0 {
+		mrmThresh = 0
+	} else if mrmThresh > 99999 {
+		mrmThresh = 99999
+	}
+	cerThresh := in.LowCeruleumThreshold
+	if cerThresh < 0 {
+		cerThresh = 0
+	} else if cerThresh > 99999 {
+		cerThresh = 99999
+	}
+	btoi := func(b bool) int {
+		if b {
+			return 1
+		}
+		return 0
 	}
 	_, err := s.sql.Exec(`
 		UPDATE fc_settings
-		SET fc_name = ?, world = ?, default_loan_daily_bps = ?, public_readonly = ?
+		SET fc_name = ?, world = ?, default_loan_daily_bps = ?, public_readonly = ?,
+		    savings_goal_name = ?, savings_goal_gil = ?,
+		    enable_submarines = ?, enable_loans = ?, enable_submissions = ?, enable_watchlist = ?,
+		    low_mrm_threshold = ?, low_ceruleum_threshold = ?
 		WHERE id = 1
-	`, name, strings.TrimSpace(in.World), bps, pub)
+	`, name, strings.TrimSpace(in.World), bps, btoi(in.PublicReadOnly),
+		strings.TrimSpace(in.SavingsGoalName), goalGil,
+		btoi(in.EnableSubmarines), btoi(in.EnableLoans), btoi(in.EnableSubmissions), btoi(in.EnableWatchlist),
+		mrmThresh, cerThresh)
 	if err != nil {
 		return domain.FCSettings{}, err
 	}
@@ -141,7 +181,8 @@ func (s *Store) SeedDefaultsIfEmpty(fcName string, publicReadOnly bool, adminPas
 func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
-		       asset_impact_gil, no_interest_days, details, source, created_by, created_at
+		       asset_impact_gil, no_interest_days, details, source, created_by, created_at,
+		       updated_at, updated_by
 		FROM transactions
 		ORDER BY tx_date ASC, id ASC
 	`)
@@ -158,10 +199,12 @@ func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 			&t.ID, &t.TxDate, &t.Kind, &t.Category, &t.Scope, &t.MemberName,
 			&t.AmountGil, &t.ChestFlowGil, &t.AssetImpactGil, &t.NoInterestDays,
 			&t.Details, &t.Source, &t.CreatedBy, &t.CreatedAt,
+			&t.UpdatedAt, &t.UpdatedBy,
 		); err != nil {
 			return nil, err
 		}
 		t.CreatedAt = domain.NormalizeTimestampToLocation(t.CreatedAt, loc)
+		t.UpdatedAt = domain.NormalizeTimestampToLocation(t.UpdatedAt, loc)
 		txs = append(txs, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -276,6 +319,54 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 		return 0, 0, err
 	}
 	return imported, skipped, nil
+}
+
+// UpdateTransaction modifies an existing ledger entry and stamps updated_at/updated_by.
+func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string, now time.Time) (domain.Transaction, error) {
+	dbTx, err := s.sql.Begin()
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	defer func() { _ = dbTx.Rollback() }()
+
+	updatedAt := now.In(s.location()).Format(time.RFC3339)
+	cleanActor := strings.TrimSpace(actor)
+	res, err := dbTx.Exec(`
+		UPDATE transactions
+		SET tx_date = ?, kind = ?, category = ?, scope = ?, member_name = ?,
+		    amount_gil = ?, chest_flow_gil = ?, asset_impact_gil = ?,
+		    no_interest_days = ?, details = ?, updated_at = ?, updated_by = ?
+		WHERE id = ?
+	`, tx.TxDate, tx.Kind, tx.Category, tx.Scope, tx.MemberName,
+		tx.AmountGil, tx.ChestFlowGil, tx.AssetImpactGil,
+		tx.NoInterestDays, tx.Details, updatedAt, cleanActor, id)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return domain.Transaction{}, ErrNotFound
+	}
+	if tx.MemberName != "" {
+		_, _ = dbTx.Exec(`
+			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, '', 'member', 1, ?)
+		`, tx.MemberName, updatedAt)
+	}
+	if err := dbTx.Commit(); err != nil {
+		return domain.Transaction{}, err
+	}
+
+	ordered, err := s.ListOrderedTransactions()
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	for _, item := range ordered {
+		if item.ID == id {
+			return item, nil
+		}
+	}
+	return domain.Transaction{}, ErrNotFound
 }
 
 // DeleteTransaction deletes a transaction by ID.
