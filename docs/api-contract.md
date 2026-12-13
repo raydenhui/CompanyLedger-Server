@@ -43,48 +43,40 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 - `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `DELETE /api/v1/webhooks/{id}` (admin only) —
   manage outbound Discord webhooks (HTTPS Discord URLs only; masked URLs in responses).
 
-## Overview & KPIs
+## Overview & Personal Summary
 
 - `GET /api/v1/overview`
-  - Computes from SQLite (replacing hardcoded `Overview` formulas):
+  - Computes from SQLite (including toggleable `modules` flags and FC Savings Goal):
     - `total_assets_gil`, `chest_balance_gil`, `member_deposits_gil`, `outstanding_loans_gil`
     - `operating_income_gil`, `operating_expense_gil`, `net_operating_gil`
     - `housing_expense_gil`, `sub_net_gil`
+    - `savings_goal_name`, `savings_goal_gil`, `pending_submissions_count`, `modules`
     - `latest_audit` (`audited_at`, `audited_by`, `actual_gil`, `expected_gil`, `variance_gil`, `status`)
     - `reconciliation_ok` (boolean verifying `deposits + net_operating == chest_balance + loans`)
+- `GET /api/v1/me/summary` (signed-in session) — returns bound character summary (`member` totals,
+  `active_loans`, recent matching transactions, and `pending_submissions` count).
 
 ## Members & Loans
 
 - `GET /api/v1/members`
-  - Returns member list with deposit total, share percentage, deposit count, last deposit date,
-    total borrowed, total repaid, outstanding principal, and active loan due dates / compound
-    overdue interest.
-- `POST /api/v1/members` — create or update FC member roster entries (replaces hardcoded Google Form
-  member dropdowns).
+  - Returns member list (`is_active`, deposit totals, share %, loans, arrears) and active overdue loans.
+- `POST /api/v1/members` — create, edit, or archive/restore FC member roster entries.
+- `DELETE /api/v1/members/{id}` — remove a member roster entry (officers cannot remove admins).
 
-## Transactions
+## Transactions & Member Submissions
 
-- `GET /api/v1/transactions?limit=50&offset=0&kind=&scope=&since=`
-  - Replaces `Ledger` and `FormRecord(Current)` polling. Supports `since` cursor/ID so `fcfinance`
+- `GET /api/v1/transactions?limit=50&offset=0&kind=&scope=&since_id=`
+  - Replaces `Ledger` and `FormRecord(Current)` polling. Supports `since_id` cursor so `fcfinance`
     can fetch only newly created transactions.
-- `POST /api/v1/transactions`
-  - Request body:
-    ```json
-    {
-      "kind": "income",
-      "scope": "operating",
-      "category": "Submarine / Workshop",
-      "member_name": "",
-      "amount_gil": 450000,
-      "tx_date": "2026-12-11",
-      "no_interest_days": 0,
-      "details": "OJ route salvage",
-      "source": "plugin"
-    }
-    ```
-  - Supports `deposit`, `income`, `expense`, `loan`, `repayment` (and optional `pass_through` flags
-    such as housing lottery bids/refunds).
-- `DELETE /api/v1/transactions/{id}` (officer/admin only, or soft-void entry for audit integrity).
+- `POST /api/v1/transactions` — creates a ledger transaction (`deposit`, `income`, `expense`, `loan`,
+  `repayment`, optional `pass_through` scope and optional `delta_id` link).
+- `PUT /api/v1/transactions/{id}` (officer/admin only) — updates an existing transaction in place and
+  recomputes chronological running chest balances.
+- `DELETE /api/v1/transactions/{id}` (officer/admin only) — deletes a transaction and recomputes balances.
+- `GET /api/v1/submissions`, `POST /api/v1/submissions`, `POST /api/v1/submissions/{id}/approve`,
+  `POST /api/v1/submissions/{id}/reject`, `DELETE /api/v1/submissions/{id}` — member self-service
+  proposal queue when `enable_submissions` is enabled (officers/admin approve or reject; submitters
+  can withdraw pending entries).
 
 ## Company Chest Audits & Gil Deltas
 
@@ -113,23 +105,34 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 
 - `GET /api/v1/submarines`
   - Returns `server_time`, `server_time_unix`, fleet ROI (`capex_gil`, `revenue_gil`,
-    `net_profit_gil`, `roi_percent`), latest 1–4 `SubmarineSnapshot` rows, latest `stock_snapshots`
+    `net_profit_gil`, `roi_percent`), latest 1–4 `SubmarineSlot` rows, latest `stock_snapshots`
     row (`chest_mrm`, `bag_mrm`, `full_repairs_left`, `chest_ceruleum`, `bag_ceruleum`, `fc_credits`),
     and recent voyage logs.
-    `full_repairs_left`, `chest_ceruleum`, `bag_ceruleum`, `fc_credits`), and recent voyage logs.
-- `PUT /api/v1/submarines/sync`
-  - Called by `CompanyLedger` when entering the Company Workshop or clicking sync:
-    - Upserts slots `1..4` (`name`, `rank`, `build_code`, `route_code`, `return_time_unix`,
-      `current_exp`, `next_level_exp`).
-    - Appends a `voyages` + `voyage_loot` history entry whenever `LastLoot` represents a newly
-      observed voyage (idempotent via `dedupe_key`).
-    - Records a `stock_snapshots` entry when MRM or Ceruleum counts change.
+- `PUT /api/v1/submarines/sync` (plugin telemetry)
+  - Called by `CompanyLedger` when entering the Company Workshop or clicking sync; upserts slots
+    `1..4`, appends deduplicated `voyages`, and records changed `stock_snapshots`.
+- `PUT /api/v1/submarines/{slot}` & `DELETE /api/v1/submarines/{slot}` (Web UI / Discord)
+  - Manually create, update, dispatch (`duration_minutes` or `return_time_unix`), or clear fleet slot `1..4`.
+- `POST /api/v1/submarines/{slot}/voyage` (Web UI / Discord)
+  - Manually record a completed voyage, optionally post salvage Gil to treasury income (`log_income`),
+    and optionally re-dispatch the slot (`next_duration_minutes`).
+- `POST /api/v1/stock` (Web UI / Discord)
+  - Manually set or adjust (`delta_mrm`, `delta_ceruleum`, `delta_fc_credits`) workshop consumables
+    with an optional `expense_gil` entry.
 - `GET /api/v1/voyages?limit=50`
   - Returns historical submersible voyages, salvaged accessory Gil, total vendor Gil, and itemized
     loot drops for route analytics.
+
+## FC Chest Resource Watchlist
+
+- `GET /api/v1/resources`, `POST /api/v1/resources`, `PUT /api/v1/resources/{id}`,
+  `DELETE /api/v1/resources/{id}` — track buffs, Thavnairian Onions, submarine parts, and shared
+  consumables in the Company Chest (supports `delta_quantity` +/-1 adjustments).
 
 ## Import & Export
 
 - `POST /api/v1/import/csv` (admin only) — imports `FormRecord(Current)` CSV rows from Google Sheets
   idempotently.
+- `POST /api/v1/import/local-json` (admin only) — imports standalone `CompanyLedger` plugin
+  `LocalLedgerData` JSON backups idempotently.
 - `GET /api/v1/export/transactions.csv` — exports clean UTF-8 CSV of the unified ledger.

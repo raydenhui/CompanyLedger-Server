@@ -9,10 +9,9 @@ Test pure domain logic without starting HTTP listeners or touching disk database
 
 - Ledger balance and treasury reconciliation (`deposits + net_operating == chest_balance + loans`)
 - Loan overdue compound-interest calculations and repayment allocations
-- Gil parsing/formatting, category normalization, and Pass-Through scope handling
-- API key hashing and constant-time comparison
-- Google Sheet `FormRecord(Current)` CSV importer and UTF-8 CSV exporter
-- Submarine voyage loot deduplication and MRM burn-rate math
+- Gil shorthand parsing/formatting (`ParseGil`: `450k`, `1.5m`, `2b`), category normalization, and Pass-Through scope handling
+- Google Sheet `FormRecord(Current)` CSV importer, UTF-8 CSV exporter, and `LocalLedgerData` JSON backup importer
+- Submarine voyage loot deduplication, alert claim deduplication, and MRM burn-rate math
 
 Each test checks one behavior with explicit assertions on exact values.
 
@@ -20,8 +19,13 @@ Each test checks one behavior with explicit assertions on exact values.
 
 Run full HTTP integration tests against an ephemeral SQLite database (`:memory:` or temporary file):
 
-- **Auth & fail-closed checks:** Unauthenticated writes return `401`; read-only API keys cannot
-  POST audits or transactions (`403`); revoked keys are rejected immediately.
+- **Auth & fail-closed checks:** Unauthenticated writes return `401`; read-only API keys and
+  member accounts cannot edit ledger rows, submarines, stock, resources, or approve submissions (`403`).
+- **Zero-plugin & self-service workflows (`internal/httpapi/features_test.go`):**
+  - Manual submarine slot dispatch, voyage return recording with income posting, and consumable stock updates.
+  - Transaction inline editing (`PUT /api/v1/transactions/{id}`) and player submission approve/reject/withdraw queue.
+  - FC Chest Resource Watchlist CRUD/delta adjusters, partial settings updates, My Character summary,
+    and idempotent local plugin backup JSON imports.
 - **End-to-end financial invariants:** Posting a sequence of deposits, loans, repayments, expenses,
   and chest audits produces exact expected balances and variances.
 - **Idempotency & concurrency:** Replaying identical `voyages` sync payloads or concurrent Chest

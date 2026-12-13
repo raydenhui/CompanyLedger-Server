@@ -10,23 +10,24 @@ Players and Free Companies can adopt the ecosystem in two ways:
 ```mermaid
 flowchart LR
   subgraph Mode1["Mode 1: Shared Self-Hosted Mode"]
-    Plugin1["CompanyLedger Plugin (Dalamud)"] -->|"HTTPS + API Key"| Server["CompanyLedger-Server (API + Web UI)"]
-    Members["FC Members & Officers (Browser)"] -->|"Discord OAuth2 / Login"| Server
-    Server -->|"Embedded WAL"| DB["SQLite Database"]
+    Members["FC Members & Officers (Browser Web UI)"] -->|"Session / Invite / OAuth2"| Server["CompanyLedger-Server (API + Web UI)"]
     Cog["nedyaR-cogs/fcfinance (Optional Discord Cog)"] <-->|"HTTPS + API Key"| Server
-    Server -->|"Optional Embeds"| Webhook["Discord Channel Webhook"]
+    Plugin1["CompanyLedger Plugin (Optional Auto-Sync)"] -->|"HTTPS + API Key"| Server
+    Server -->|"Embedded WAL"| DB["SQLite Database"]
+    Server -->|"Webhook Alerts & Return Loop"| Webhook["Discord Channel Webhook"]
   end
 
   subgraph Mode2["Mode 2: Standalone PC-Local Mode"]
-    Plugin2["CompanyLedger Plugin Only"] -->|"Local JSON / SQLite"| Local["Player PC Plugin Config & History"]
+    Plugin2["CompanyLedger Plugin Only"] -->|"Local JSON + Export"| Local["Player PC Plugin Config & History"]
   end
 ```
 
-- **Mode 1 (Shared Self-Hosted):** An officer deploys one lightweight container. Everyone in the FC
-  views dashboards and submits records from any browser, the Dalamud plugin pushes Chest/Submersible
-  telemetry automatically, and an optional Discord bot cog provides slash/prefix commands.
+- **Mode 1 (Shared Self-Hosted):** An officer deploys one lightweight container. Zero plugins are required:
+  everyone in the FC views dashboards, submits entries, logs manual submarines/stock, and tracks chest
+  resources from any browser or optional `/fc` Discord commands. Players running the Dalamud plugin can
+  also push live chest deltas and Workshop telemetry automatically.
 - **Mode 2 (Standalone PC-Local):** Zero server required. Players run only `CompanyLedger` inside
-  Dalamud and inspect saved history directly on their PC.
+  Dalamud to inspect local history and can export `LocalLedgerData` JSON for idempotent server import.
 
 ## Chosen Tech Stack (Go + SQLite WAL + Embedded Web UI)
 
@@ -96,6 +97,13 @@ the database stores full time-series history:
   `notify_on_audit`, `notify_on_tx`, `notify_on_delta`, `min_delta_gil`, `notify_on_sub_return`
 - `users`: `id`, `username`, `password_hash`, `character_name`, `role` (`member`, `officer`,
   `admin`), `is_active`, `session_version`, `created_at`, `updated_at`, `last_login_at`
+- `fc_settings`: singleton settings including `savings_goal_name`, `savings_goal_gil`,
+  `enable_submarines`, `enable_loans`, `enable_submissions`, `enable_watchlist`,
+  `low_mrm_threshold`, `low_ceruleum_threshold`
+- `pending_submissions`: player-proposed deposits, expenses, or loans awaiting officer approval
+  (`status`: `pending`, `approved`, `rejected`)
+- `chest_resources`: shared FC Chest watchlist items (`name`, `category`, `quantity`, `target_quantity`, `unit`, `chest_tab`, `notes`)
+- `alert_state`: persistent alert key table preventing duplicate low-stock and submarine return webhook notifications
 
 ## Google Sheets Migration & Export
 
