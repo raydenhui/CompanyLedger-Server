@@ -192,7 +192,15 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 		actorName = "Discord Member"
 	}
 
+	isOfficer := profile.Role == "admin" || profile.Role == "officer"
+	normKind := strings.ToLower(strings.TrimSpace(req.Kind))
 	memberName := strings.TrimSpace(req.MemberName)
+	if !isOfficer && (normKind == "withdrawal" || normKind == "withdraw") {
+		if memberName != "" && !strings.EqualFold(memberName, actorName) {
+			writeError(w, http.StatusForbidden, "members can only submit withdrawals for their own character")
+			return
+		}
+	}
 	if memberName == "" {
 		memberName = actorName
 	}

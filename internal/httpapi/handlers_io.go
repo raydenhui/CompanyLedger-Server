@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/raydenhui/CompanyLedger-Server/internal/db"
 	"github.com/raydenhui/CompanyLedger-Server/internal/domain"
 )
 
@@ -59,6 +61,10 @@ func (s *Server) handleImportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	imported, skipped, err := s.store.ImportTransactions(parsed.Parsed)
 	if err != nil {
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to import transactions")
 		return
 	}

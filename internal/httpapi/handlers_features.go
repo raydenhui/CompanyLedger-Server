@@ -149,11 +149,20 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	authCtx := getAuth(r)
-	if strings.TrimSpace(req.MemberName) == "" {
-		req.MemberName = authCtx.CharacterName
-		if req.MemberName == "" {
-			req.MemberName = authCtx.Name
+	ownMember := strings.TrimSpace(authCtx.CharacterName)
+	if ownMember == "" {
+		ownMember = strings.TrimSpace(authCtx.Name)
+	}
+	isOfficer := authCtx.Role == "admin" || authCtx.Role == "officer"
+	normKind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if !isOfficer && (normKind == "withdrawal" || normKind == "withdraw") {
+		if strings.TrimSpace(req.MemberName) != "" && !strings.EqualFold(strings.TrimSpace(req.MemberName), ownMember) {
+			writeError(w, http.StatusForbidden, "members can only submit withdrawals for their own character")
+			return
 		}
+	}
+	if strings.TrimSpace(req.MemberName) == "" {
+		req.MemberName = ownMember
 	}
 	req.Source = "submission"
 	norm, err := domain.NormalizeTransaction(req, authCtx.Name, s.now())

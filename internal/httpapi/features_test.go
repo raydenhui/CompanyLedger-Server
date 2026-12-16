@@ -444,3 +444,138 @@ func TestFeatures_MemberWithdrawalAndOverdraftProtection(t *testing.T) {
 		t.Fatalf("unexpected overview after withdrawals: %v", ovMap)
 	}
 }
+
+func TestFeatures_WithdrawalGuardsDeleteImportAndImpersonation(t *testing.T) {
+	srv, _ := newTestServer(t)
+	h := srv.Handler()
+	adminCookies := setupAdminCookie(t, h)
+
+	// Setup player account bound to Tataru Taru and another member Krile Baldesion
+	invRec := doReq(t, h, http.MethodPost, "/api/v1/invite-code/rotate", nil, adminCookies, "")
+	inviteCode := mustJSONMap(t, invRec)["invite_code"].(string)
+	regRec := doReq(t, h, http.MethodPost, "/api/v1/auth/register", map[string]any{
+		"invite_code":    inviteCode,
+		"username":       "tataru_user",
+		"password":       "player-pass-123",
+		"character_name": "Tataru Taru",
+	}, nil, "")
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register = %d: %s", regRec.Code, regRec.Body.String())
+	}
+	playerCookies := regRec.Result().Cookies()
+
+	botKeyRec := doReq(t, h, http.MethodPost, "/api/v1/api-keys", map[string]any{
+		"label": "bot",
+		"scope": domain.ScopeDiscordBot,
+	}, adminCookies, "")
+	botKey := mustJSONMap(t, botKeyRec)["plaintext_key"].(string)
+
+	linkCodeRec := doReq(t, h, http.MethodPost, "/api/v1/auth/discord-link/code", map[string]any{}, playerCookies, "")
+	linkCode := mustDecodeJSON[domain.DiscordLinkCodeResponse](t, linkCodeRec.Body.Bytes()).Code
+	if claimRec := doReq(t, h, http.MethodPost, "/api/v1/discord/link/claim", map[string]any{
+		"code":             linkCode,
+		"discord_user_id":  "444555666777888991",
+		"discord_username": "tataru_dc",
+	}, nil, botKey); claimRec.Code != http.StatusOK {
+		t.Fatalf("claim discord link = %d: %s", claimRec.Code, claimRec.Body.String())
+	}
+
+	// Krile deposits 1,000,000 Gil; Tataru deposits 500,000 Gil and withdraws 300,000 Gil
+	if rec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "deposit", "member_name": "Krile Baldesion", "amount_gil": 1_000_000, "tx_date": "2026-12-01",
+	}, adminCookies, ""); rec.Code != http.StatusCreated {
+		t.Fatalf("krile deposit = %d: %s", rec.Code, rec.Body.String())
+	}
+	depRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "deposit", "member_name": "Tataru Taru", "amount_gil": 500_000, "tx_date": "2026-12-02",
+	}, adminCookies, "")
+	if depRec.Code != http.StatusCreated {
+		t.Fatalf("tataru deposit = %d: %s", depRec.Code, depRec.Body.String())
+	}
+	depID := int64(mustJSONMap(t, depRec)["id"].(float64))
+
+	// Case-insensitive withdrawal ("tataru taru") draws from Tataru Taru's 500k deposit
+	wdRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "withdrawal", "member_name": "tataru taru", "amount_gil": 300_000, "tx_date": "2026-12-03",
+	}, adminCookies, "")
+	if wdRec.Code != http.StatusCreated {
+		t.Fatalf("case-insensitive withdrawal = %d: %s", wdRec.Code, wdRec.Body.String())
+	}
+	wdID := int64(mustJSONMap(t, wdRec)["id"].(float64))
+
+	// Case-insensitive overdraft (250k > remaining 200k) must fail with 400
+	overMixedRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "withdraw", "member_name": "TATARU TARU", "amount_gil": 250_000,
+	}, adminCookies, "")
+	if overMixedRec.Code != http.StatusBadRequest {
+		t.Fatalf("mixed-case overdraft = %d, want 400: %s", overMixedRec.Code, overMixedRec.Body.String())
+	}
+
+	// Non-officer member cannot submit a withdrawal naming another character via Web UI or Discord
+	impWebRec := doReq(t, h, http.MethodPost, "/api/v1/submissions", map[string]any{
+		"kind":        "withdrawal",
+		"member_name": "Krile Baldesion",
+		"amount_gil":  100_000,
+	}, playerCookies, "")
+	if impWebRec.Code != http.StatusForbidden {
+		t.Fatalf("web impersonation withdrawal = %d, want 403: %s", impWebRec.Code, impWebRec.Body.String())
+	}
+
+	impDiscordRec := doReq(t, h, http.MethodPost, "/api/v1/discord/submissions", map[string]any{
+		"discord_user_id": "444555666777888991",
+		"kind":            "withdraw",
+		"member_name":     "Krile Baldesion",
+		"amount_gil":      100_000,
+	}, nil, botKey)
+	if impDiscordRec.Code != http.StatusForbidden {
+		t.Fatalf("discord impersonation withdrawal = %d, want 403: %s", impDiscordRec.Code, impDiscordRec.Body.String())
+	}
+
+	// Importing local backup where withdrawals exceed deposits must fail 400 and roll back atomically
+	badImport := map[string]any{
+		"Transactions": []map[string]any{
+			{
+				"Id":           99,
+				"TxDate":       "2026-12-04",
+				"Kind":         5,
+				"MemberName":   "Alisaie Leveilleur",
+				"AmountGil":    200_000,
+				"Details":      "Unbacked withdrawal",
+				"CreatedAtUtc": "2026-12-04T10:00:00Z",
+			},
+			{
+				"Id":           100,
+				"TxDate":       "2026-12-04",
+				"Kind":         0,
+				"MemberName":   "Alisaie Leveilleur",
+				"AmountGil":    50_000,
+				"Details":      "Smaller deposit",
+				"CreatedAtUtc": "2026-12-04T09:00:00Z",
+			},
+		},
+	}
+	impFailRec := doReq(t, h, http.MethodPost, "/api/v1/import/local-json", badImport, adminCookies, "")
+	if impFailRec.Code != http.StatusBadRequest {
+		t.Fatalf("overdrawn local import = %d, want 400: %s", impFailRec.Code, impFailRec.Body.String())
+	}
+	txListAfterImport := mustJSONMap(t, doReq(t, h, http.MethodGet, "/api/v1/transactions", nil, adminCookies, ""))
+	if int(txListAfterImport["total"].(float64)) != 3 {
+		t.Fatalf("expected atomic rollback leaving 3 txs, got %v", txListAfterImport["total"])
+	}
+
+	// Deleting Tataru's deposit while 300k withdrawal exists must fail 400
+	delBlockedRec := doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/v1/transactions/%d", depID), nil, adminCookies, "")
+	if delBlockedRec.Code != http.StatusBadRequest {
+		t.Fatalf("delete deposit backing withdrawal = %d, want 400: %s", delBlockedRec.Code, delBlockedRec.Body.String())
+	}
+
+	// Deleting withdrawal first, then deleting deposit succeeds with 200 OK
+	delWdRec := doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/v1/transactions/%d", wdID), nil, adminCookies, "")
+	if delWdRec.Code != http.StatusOK {
+		t.Fatalf("delete withdrawal = %d: %s", delWdRec.Code, delWdRec.Body.String())
+	}
+	delDepRec := doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/v1/transactions/%d", depID), nil, adminCookies, "")
+	if delDepRec.Code != http.StatusOK {
+		t.Fatalf("delete deposit after withdrawal removal = %d: %s", delDepRec.Code, delDepRec.Body.String())
+	}
+}

@@ -373,10 +373,14 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 	// Count active borrowers with positive arrears
 	memberLoans := make(map[string]int64)
 	for _, tx := range orderedTxs {
+		mKey := strings.ToLower(strings.TrimSpace(tx.MemberName))
+		if mKey == "" {
+			continue
+		}
 		if tx.Kind == "loan" {
-			memberLoans[tx.MemberName] += tx.AmountGil
+			memberLoans[mKey] += tx.AmountGil
 		} else if tx.Kind == "repayment" {
-			memberLoans[tx.MemberName] -= tx.AmountGil
+			memberLoans[mKey] -= tx.AmountGil
 		}
 	}
 	for _, bal := range memberLoans {
@@ -424,22 +428,23 @@ func ComputeMembersAndLoans(
 
 	byName := make(map[string]*accum)
 	ensure := func(name string) *accum {
-		key := strings.TrimSpace(name)
-		if key == "" {
+		display := strings.TrimSpace(name)
+		if display == "" {
 			return nil
 		}
-		if a, ok := byName[key]; ok {
+		normKey := strings.ToLower(display)
+		if a, ok := byName[normKey]; ok {
 			return a
 		}
 		a := &accum{
 			summary: MemberFinancialSummary{
-				Name:        key,
+				Name:        display,
 				IsActive:    true,
 				LastDeposit: "-",
 				Status:      "Clear",
 			},
 		}
-		byName[key] = a
+		byName[normKey] = a
 		return a
 	}
 

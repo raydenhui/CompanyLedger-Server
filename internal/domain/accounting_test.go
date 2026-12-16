@@ -150,7 +150,7 @@ func TestWithdrawalBankAccountingAndShares(t *testing.T) {
 	inputs := []TransactionCreateRequest{
 		{Kind: "deposit", MemberName: "Krile Baldesion", AmountGil: 10_000_000, TxDate: "2026-12-01"},
 		{Kind: "deposit", MemberName: "Tataru Taru", AmountGil: 5_000_000, TxDate: "2026-12-02"},
-		{Kind: "withdraw", MemberName: "Tataru Taru", AmountGil: 5_000_000, TxDate: "2026-12-03"},
+		{Kind: "withdraw", MemberName: "tataru taru", AmountGil: 5_000_000, TxDate: "2026-12-03"},
 		{Kind: "withdrawal", MemberName: "Krile Baldesion", AmountGil: 2_000_000, TxDate: "2026-12-04"},
 	}
 
@@ -186,6 +186,9 @@ func TestWithdrawalBankAccountingAndShares(t *testing.T) {
 	}
 
 	memResp := ComputeMembersAndLoans(nil, ordered, 1000, now)
+	if len(memResp.Members) != 2 {
+		t.Fatalf("expected 2 merged case-insensitive members, got %d: %+v", len(memResp.Members), memResp.Members)
+	}
 	if memResp.Total.GrossDeposit != 15_000_000 || memResp.Total.TotalWithdrawn != 7_000_000 || memResp.Total.TotalDeposit != 8_000_000 {
 		t.Fatalf("member total = %+v", memResp.Total)
 	}

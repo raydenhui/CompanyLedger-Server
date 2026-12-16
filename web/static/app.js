@@ -38,6 +38,8 @@
     clockOffsetSec: 0,
   };
 
+  let txEditOriginal = null;
+
   const $ = (id) => document.getElementById(id);
 
   function syncClockOffset(serverUnix) {
@@ -1469,24 +1471,76 @@
     });
   }
 
+  function getWithdrawableBalance(memberName, mode) {
+    const key = (memberName || "").trim().toLowerCase();
+    if (!key) return null;
+    const list = state.members?.members || [];
+    const match = list.find((m) => (m.name || "").trim().toLowerCase() === key);
+    let avail = match ? Math.max(0, match.total_deposit_gil || 0) : 0;
+    if (mode === "submit") {
+      const pendingTotal = (state.submissions || [])
+        .filter((s) => s.status === "pending" && s.kind === "withdrawal" && (s.member_name || "").trim().toLowerCase() === key)
+        .reduce((sum, s) => sum + (s.amount_gil || 0), 0);
+      avail = Math.max(0, avail - pendingTotal);
+    }
+    if (
+      mode === "edit" &&
+      txEditOriginal &&
+      txEditOriginal.kind === "withdrawal" &&
+      (txEditOriginal.member_name || "").trim().toLowerCase() === key
+    ) {
+      avail += txEditOriginal.amount_gil || 0;
+    }
+    return avail;
+  }
+
   function updateWithdrawBalanceHint() {
     const hint = $("tx-withdraw-hint");
-    if ($("tx-kind").value !== "withdrawal") {
+    const kind = $("tx-kind").value;
+    const mode = $("tx-mode").value;
+    const memberInput = $("tx-member");
+    const submitBtn = $("tx-submit-btn");
+
+    const lockOwnMember = mode === "submit" && !isWriter() && kind === "withdrawal";
+    memberInput.readOnly = lockOwnMember;
+    if (lockOwnMember) {
+      memberInput.value = state.me?.character_name || state.me?.user || "";
+    }
+
+    if (kind !== "withdrawal") {
       hint.hidden = true;
       hint.textContent = "";
+      hint.className = "muted text-sm";
+      submitBtn.disabled = false;
       return;
     }
-    const name = ($("tx-member").value || "").trim().toLowerCase();
-    const list = state.members?.members || [];
-    const match = name ? list.find((m) => (m.name || "").trim().toLowerCase() === name) : null;
-    if (!match) {
+
+    const avail = getWithdrawableBalance(memberInput.value, mode);
+    if (avail === null) {
       hint.hidden = true;
       hint.textContent = "";
+      hint.className = "muted text-sm";
+      submitBtn.disabled = false;
       return;
     }
-    const avail = match.total_deposit_gil || 0;
-    hint.textContent = avail > 0 ? t("txDlg.availableBalance", { val: fmtGil(avail) }) : t("txDlg.noBalance");
-    hint.hidden = false;
+
+    const parsed = parseGilShorthand($("tx-amount").value, { allowZero: false });
+    if (avail <= 0) {
+      hint.textContent = t("txDlg.noBalance");
+      hint.className = "text-sm text-neg";
+      hint.hidden = false;
+      submitBtn.disabled = true;
+    } else if (parsed && parsed > avail) {
+      hint.textContent = t("txDlg.exceedsBalance", { val: fmtGil(avail) });
+      hint.className = "text-sm text-neg";
+      hint.hidden = false;
+      submitBtn.disabled = true;
+    } else {
+      hint.textContent = t("txDlg.availableBalance", { val: fmtGil(avail) });
+      hint.className = "muted text-sm";
+      hint.hidden = false;
+      submitBtn.disabled = false;
+    }
   }
 
   function syncTxDialogFields() {
@@ -1501,6 +1555,7 @@
   function updateTxAmountPreview() {
     const parsed = parseGilShorthand($("tx-amount").value, { allowZero: false });
     $("tx-amount-preview").textContent = parsed ? t("txDlg.previewGil", { val: fmtGil(parsed) }) : "";
+    updateWithdrawBalanceHint();
   }
 
   function configureTxModal(mode, titleKey, submitKey) {
@@ -1513,6 +1568,7 @@
   }
 
   function openCreateTxModal() {
+    txEditOriginal = null;
     $("tx-form").reset();
     $("tx-edit-id").value = "";
     $("tx-delta-id").value = "";
@@ -1524,6 +1580,7 @@
   }
 
   function openSubmitTxModal() {
+    txEditOriginal = null;
     $("tx-form").reset();
     $("tx-edit-id").value = "";
     $("tx-delta-id").value = "";
@@ -1537,6 +1594,7 @@
   }
 
   function openEditTxModal(tx) {
+    txEditOriginal = tx;
     $("tx-form").reset();
     $("tx-edit-id").value = String(tx.id);
     $("tx-delta-id").value = "";
@@ -2044,6 +2102,17 @@
       details: $("tx-details").value.trim(),
       delta_id: Number.isFinite(deltaID) && deltaID > 0 ? deltaID : null,
     };
+
+    if (payload.kind === "withdrawal") {
+      const avail = getWithdrawableBalance(payload.member_name, mode);
+      if (avail !== null && payload.amount_gil > avail) {
+        $("tx-form-error").textContent = avail <= 0
+          ? t("txDlg.noBalance")
+          : t("txDlg.exceedsBalance", { val: fmtGil(avail) });
+        $("tx-form-error").hidden = false;
+        return;
+      }
+    }
 
     try {
       if (mode === "edit") {
