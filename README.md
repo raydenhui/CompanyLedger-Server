@@ -26,7 +26,7 @@ Players and Free Companies can choose the setup that fits their needs:
   - **Members & Loans:** Roster management (edit/archive), deposit share bars, and overdue loan compound-interest tracking with 1-click repayment.
   - **Settings & Access:** Toggleable feature modules, shareable `?invite=` player registration links, CSV / standalone plugin JSON backup importer, scoped Bearer API keys, and Discord webhooks (including submarine return alerts).
 - **Timezone-aware timestamps:** Server logs and SQLite records follow the host machine's local timezone (`/etc/localtime` mount or `TZ` override), while the Web UI automatically formats dates and submarine return times in each visitor's browser timezone.
-- **Multi-user authentication & RBAC:** First-run local admin setup, invite-gated player self-registration with in-game character binding, self-service profile and password updates, plus optional Discord OAuth2 (`admin`, `officer`, and read-only `member` roles).
+- **Multi-user authentication, Discord binding & RBAC:** First-run local admin setup, invite-gated player self-registration with in-game character binding, self-service profile and password updates, zero-OAuth one-time code Discord binding (`CL-LINK-XXXX-XXXX` claimed via `/fc link`), plus optional Discord OAuth2 (`admin`, `officer`, and read-only `member` roles).
 
 ## Quick Start (Docker Compose)
 

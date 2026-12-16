@@ -95,8 +95,11 @@ the database stores full time-series history:
   `key_hash` (SHA-256), `last_used_at`, `revoked_at`
 - `webhook_endpoints`: `id`, `fc_id`, `name`, `url_encrypted` (or masked secret),
   `notify_on_audit`, `notify_on_tx`, `notify_on_delta`, `min_delta_gil`, `notify_on_sub_return`
-- `users`: `id`, `username`, `password_hash`, `character_name`, `role` (`member`, `officer`,
-  `admin`), `is_active`, `session_version`, `created_at`, `updated_at`, `last_login_at`
+- `users`: `id`, `username`, `password_hash`, `character_name`, `discord_user_id`,
+  `discord_username`, `role` (`member`, `officer`, `admin`), `is_active`, `session_version`,
+  `created_at`, `updated_at`, `last_login_at`
+- `discord_link_codes`: `code_hash` (SHA-256), `subject`, `user_id`, `created_at`, `expires_at`
+  (single-use 10-minute codes generated in **Account** and claimed via Discord `/fc link`)
 - `fc_settings`: singleton settings including `savings_goal_name`, `savings_goal_gil`,
   `enable_submarines`, `enable_loans`, `enable_submissions`, `enable_watchlist`,
   `low_mrm_threshold`, `low_ceruleum_threshold`

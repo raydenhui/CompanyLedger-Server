@@ -178,12 +178,32 @@ func (s *Server) handleApproveSubmission(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid submission id")
 		return
 	}
+	var req struct {
+		ReviewedBy string `json:"reviewed_by"`
+	}
+	if r.ContentLength > 0 {
+		if status, derr := decodeJSON(w, r, &req, 16<<10); derr != nil {
+			writeError(w, status, derr.Error())
+			return
+		}
+	}
 	authCtx := getAuth(r)
+	reviewer := authCtx.Name
+	if authCtx.AuthType == "api_key" && authCtx.KeyScope == domain.ScopeDiscordBot && strings.TrimSpace(req.ReviewedBy) != "" {
+		cleanReviewer, rerr := domain.ValidateCharacterName(req.ReviewedBy, false)
+		if rerr != nil {
+			writeError(w, http.StatusBadRequest, rerr.Error())
+			return
+		}
+		if cleanReviewer != "" {
+			reviewer = cleanReviewer
+		}
+	}
 	src := "web"
 	if authCtx.AuthType == "api_key" && authCtx.KeyScope == domain.ScopeDiscordBot {
 		src = "discord"
 	}
-	subm, createdTx, err := s.store.ApproveSubmission(id, authCtx.Name, src, s.now())
+	subm, createdTx, err := s.store.ApproveSubmission(id, reviewer, src, s.now())
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "submission not found")
@@ -215,6 +235,7 @@ func (s *Server) handleRejectSubmission(w http.ResponseWriter, r *http.Request) 
 	}
 	var req struct {
 		ReviewNote string `json:"review_note"`
+		ReviewedBy string `json:"reviewed_by"`
 	}
 	if r.ContentLength > 0 {
 		if status, err := decodeJSON(w, r, &req, 16<<10); err != nil {
@@ -223,7 +244,18 @@ func (s *Server) handleRejectSubmission(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	authCtx := getAuth(r)
-	subm, err := s.store.RejectSubmission(id, authCtx.Name, req.ReviewNote, s.now())
+	reviewer := authCtx.Name
+	if authCtx.AuthType == "api_key" && authCtx.KeyScope == domain.ScopeDiscordBot && strings.TrimSpace(req.ReviewedBy) != "" {
+		cleanReviewer, rerr := domain.ValidateCharacterName(req.ReviewedBy, false)
+		if rerr != nil {
+			writeError(w, http.StatusBadRequest, rerr.Error())
+			return
+		}
+		if cleanReviewer != "" {
+			reviewer = cleanReviewer
+		}
+	}
+	subm, err := s.store.RejectSubmission(id, reviewer, req.ReviewNote, s.now())
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "submission not found")
@@ -343,26 +375,18 @@ func (s *Server) handleDeleteResource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) handleMySummary(w http.ResponseWriter, r *http.Request) {
-	authCtx := getAuth(r)
-	charName := strings.TrimSpace(authCtx.CharacterName)
-	if charName == "" {
-		charName = strings.TrimSpace(authCtx.Name)
-	}
+func (s *Server) buildSelfSummary(charName string, userID int64) (domain.CharacterSelfSummary, error) {
 	settings, err := s.store.GetSettings()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load settings")
-		return
+		return domain.CharacterSelfSummary{}, err
 	}
 	roster, err := s.store.ListMembers()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load roster")
-		return
+		return domain.CharacterSelfSummary{}, err
 	}
 	txs, err := s.store.ListOrderedTransactions()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load transactions")
-		return
+		return domain.CharacterSelfSummary{}, err
 	}
 	computed := domain.ComputeMembersAndLoans(roster, txs, settings.DefaultLoanDailyBps, s.now())
 
@@ -388,19 +412,33 @@ func (s *Server) handleMySummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pendingCount := 0
-	if authCtx.UserID > 0 {
-		if subms, serr := s.store.ListSubmissions("pending", authCtx.UserID); serr == nil {
+	if userID > 0 {
+		if subms, serr := s.store.ListSubmissions("pending", userID); serr == nil {
 			pendingCount = len(subms)
 		}
 	}
 
-	writeJSON(w, http.StatusOK, domain.CharacterSelfSummary{
+	return domain.CharacterSelfSummary{
 		CharacterName:      charName,
 		Member:             mine,
 		ActiveLoans:        loans,
 		RecentTransactions: recent,
 		PendingSubmissions: pendingCount,
-	})
+	}, nil
+}
+
+func (s *Server) handleMySummary(w http.ResponseWriter, r *http.Request) {
+	authCtx := getAuth(r)
+	charName := strings.TrimSpace(authCtx.CharacterName)
+	if charName == "" {
+		charName = strings.TrimSpace(authCtx.Name)
+	}
+	summary, err := s.buildSelfSummary(charName, authCtx.UserID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load character summary")
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (s *Server) handleImportLocalBackup(w http.ResponseWriter, r *http.Request) {

@@ -82,6 +82,8 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"user_id":                   authCtx.UserID,
 		"username":                  authCtx.Username,
 		"character_name":            authCtx.CharacterName,
+		"discord_user_id":           authCtx.DiscordUserID,
+		"discord_username":          authCtx.DiscordUsername,
 		"fc_name":                   settings.FCName,
 		"world":                     settings.World,
 		"discord_oauth_enabled":     s.cfg.DiscordEnabled(),
@@ -656,6 +658,57 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(io.LimitReader(uresp.Body, 1<<20)).Decode(&du); err != nil || du.ID == "" {
 		writeError(w, http.StatusBadGateway, "invalid discord profile")
+		return
+	}
+
+	if adminDiscordID, _, err := s.store.GetAdminDiscordBinding(); err == nil && adminDiscordID != "" && adminDiscordID == du.ID {
+		s.store.RefreshDiscordUsername(du.ID, du.Username, s.now())
+		charName, adminVer, err := s.store.GetAdminProfile()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load admin profile")
+			return
+		}
+		adminDisplay := "Admin"
+		if charName != "" {
+			adminDisplay = charName
+		}
+		if err := s.setSessionCookie(w, r, domain.SessionClaims{
+			Subject:      "admin",
+			Username:     "admin",
+			Role:         "admin",
+			Name:         adminDisplay,
+			TokenVersion: adminVer,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "session error")
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+
+	if boundUser, err := s.store.FindUserByDiscordID(du.ID); err == nil && boundUser != nil {
+		if !boundUser.IsActive {
+			writeError(w, http.StatusForbidden, "your linked account is disabled")
+			return
+		}
+		s.store.RefreshDiscordUsername(du.ID, du.Username, s.now())
+		_ = s.store.UpdateUserLogin(boundUser.ID, s.now())
+		userDisplay := boundUser.Username
+		if boundUser.CharacterName != "" {
+			userDisplay = boundUser.CharacterName
+		}
+		if err := s.setSessionCookie(w, r, domain.SessionClaims{
+			Subject:      fmt.Sprintf("user:%d", boundUser.ID),
+			UserID:       boundUser.ID,
+			Username:     boundUser.Username,
+			Role:         boundUser.Role,
+			Name:         userDisplay,
+			TokenVersion: boundUser.SessionVersion,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "session error")
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
 

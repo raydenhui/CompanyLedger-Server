@@ -55,10 +55,13 @@ func (s *Store) UpdateAdminCharacterName(characterName string, now time.Time) er
 		return err
 	}
 	if clean != "" {
+		discordID, _, _ := s.GetAdminDiscordBinding()
 		_, _ = s.sql.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'admin', 1, ?)
-		`, clean, now.Format(time.RFC3339))
+			INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, 'admin', 1, ?)
+			ON CONFLICT(character_name) DO UPDATE SET
+				discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
+		`, clean, discordID, now.Format(time.RFC3339))
 	}
 	return nil
 }
@@ -97,7 +100,7 @@ func scanUserRow(scanner interface{ Scan(dest ...any) error }) (*domain.User, er
 	var u domain.User
 	var active int
 	if err := scanner.Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.CharacterName,
+		&u.ID, &u.Username, &u.PasswordHash, &u.CharacterName, &u.DiscordUserID, &u.DiscordUsername,
 		&u.Role, &active, &u.SessionVersion, &u.CreatedAt, &u.UpdatedAt, &u.LastLoginAt,
 	); err != nil {
 		return nil, err
@@ -176,7 +179,7 @@ func (s *Store) CreateUser(username, passwordHash, characterName, role string, n
 // FindUserByUsername retrieves a user account by case-insensitive username.
 func (s *Store) FindUserByUsername(username string) (*domain.User, error) {
 	row := s.sql.QueryRow(`
-		SELECT id, username, password_hash, character_name, role, is_active, session_version, created_at, updated_at, last_login_at
+		SELECT id, username, password_hash, character_name, discord_user_id, discord_username, role, is_active, session_version, created_at, updated_at, last_login_at
 		FROM users WHERE username = ? LIMIT 1
 	`, strings.TrimSpace(username))
 	u, err := scanUserRow(row)
@@ -193,7 +196,7 @@ func (s *Store) FindUserByUsername(username string) (*domain.User, error) {
 // FindUserByID retrieves a user account by primary ID.
 func (s *Store) FindUserByID(id int64) (*domain.User, error) {
 	row := s.sql.QueryRow(`
-		SELECT id, username, password_hash, character_name, role, is_active, session_version, created_at, updated_at, last_login_at
+		SELECT id, username, password_hash, character_name, discord_user_id, discord_username, role, is_active, session_version, created_at, updated_at, last_login_at
 		FROM users WHERE id = ? LIMIT 1
 	`, id)
 	u, err := scanUserRow(row)
@@ -210,7 +213,7 @@ func (s *Store) FindUserByID(id int64) (*domain.User, error) {
 // ListUsers returns all registered player/officer accounts.
 func (s *Store) ListUsers() ([]domain.User, error) {
 	rows, err := s.sql.Query(`
-		SELECT id, username, password_hash, character_name, role, is_active, session_version, created_at, updated_at, last_login_at
+		SELECT id, username, password_hash, character_name, discord_user_id, discord_username, role, is_active, session_version, created_at, updated_at, last_login_at
 		FROM users ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'officer' THEN 1 ELSE 2 END, username COLLATE NOCASE ASC
 	`)
 	if err != nil {
@@ -269,10 +272,14 @@ func (s *Store) UpdateUserSelfProfile(id int64, username, characterName string, 
 		return domain.User{}, ErrNotFound
 	}
 	if cleanChar != "" {
+		var discordID string
+		_ = dbTx.QueryRow(`SELECT discord_user_id FROM users WHERE id = ?`, id).Scan(&discordID)
 		_, _ = dbTx.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'member', 1, ?)
-		`, cleanChar, ts)
+			INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, 'member', 1, ?)
+			ON CONFLICT(character_name) DO UPDATE SET
+				discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
+		`, cleanChar, discordID, ts)
 	}
 	if err := dbTx.Commit(); err != nil {
 		return domain.User{}, err
@@ -358,9 +365,11 @@ func (s *Store) AdminUpdateUser(id int64, characterName, role string, isActive b
 
 	if cleanChar != "" {
 		_, _ = dbTx.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'member', 1, ?)
-		`, cleanChar, ts)
+			INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, 'member', 1, ?)
+			ON CONFLICT(character_name) DO UPDATE SET
+				discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
+		`, cleanChar, existing.DiscordUserID, ts)
 	}
 	if err := dbTx.Commit(); err != nil {
 		return domain.User{}, err

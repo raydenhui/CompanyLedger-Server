@@ -78,8 +78,16 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	m.HandleFunc("PUT /api/v1/auth/profile", s.require(capSessionUser, s.handleUpdateProfile))
 	m.HandleFunc("POST /api/v1/auth/password", s.require(capSessionUser, s.handleChangePassword))
+	m.HandleFunc("POST /api/v1/auth/discord-link/code", s.require(capSessionUser, s.handleCreateDiscordLinkCode))
+	m.HandleFunc("DELETE /api/v1/auth/discord-link", s.require(capSessionUser, s.handleDeleteOwnDiscordLink))
 	m.HandleFunc("GET /api/v1/auth/discord/login", s.handleDiscordLogin)
 	m.HandleFunc("GET /api/v1/auth/discord/callback", s.handleDiscordCallback)
+
+	// Discord bot profile binding & member attribution endpoints
+	m.HandleFunc("POST /api/v1/discord/link/claim", s.require(capDiscordBot, s.handleDiscordClaimLink))
+	m.HandleFunc("DELETE /api/v1/discord/links/{discord_user_id}", s.require(capDiscordBot, s.handleDiscordUnlinkByID))
+	m.HandleFunc("GET /api/v1/discord/users/{discord_user_id}", s.require(capDiscordBot, s.handleDiscordGetProfile))
+	m.HandleFunc("POST /api/v1/discord/submissions", s.require(capDiscordBot, s.handleDiscordCreateSubmission))
 
 	// Admin settings, player accounts, invite code, API keys, webhooks
 	m.HandleFunc("GET /api/v1/settings", s.require(capAdminOnly, s.handleGetSettings))
