@@ -23,6 +23,7 @@ Run full HTTP integration tests against an ephemeral SQLite database (`:memory:`
   member accounts cannot edit ledger rows, submarines, stock, resources, or approve submissions (`403`).
 - **Zero-plugin & self-service workflows (`internal/httpapi/features_test.go`):**
   - Manual submarine slot dispatch, voyage return recording with income posting, and consumable stock updates.
+  - Member withdrawals (`withdrawal`/`withdraw`) with atomic overdraft guards across direct edits and pending queues.
   - Transaction inline editing (`PUT /api/v1/transactions/{id}`) and player submission approve/reject/withdraw queue.
   - FC Chest Resource Watchlist CRUD/delta adjusters, partial settings updates, My Character summary,
     and idempotent local plugin backup JSON imports.

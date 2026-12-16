@@ -341,3 +341,106 @@ func TestFeatures_LocalPluginBackupImportAndAlertDedupe(t *testing.T) {
 		t.Fatalf("second claim = (%v, %v), want (false, nil)", secondClaim, err)
 	}
 }
+
+func TestFeatures_MemberWithdrawalAndOverdraftProtection(t *testing.T) {
+	srv, _ := newTestServer(t)
+	h := srv.Handler()
+	adminCookies := setupAdminCookie(t, h)
+
+	// Setup player account bound to Tataru Taru
+	invRec := doReq(t, h, http.MethodPost, "/api/v1/invite-code/rotate", nil, adminCookies, "")
+	inviteCode := mustJSONMap(t, invRec)["invite_code"].(string)
+	regRec := doReq(t, h, http.MethodPost, "/api/v1/auth/register", map[string]any{
+		"invite_code":    inviteCode,
+		"username":       "tataru",
+		"password":       "player-pass-123",
+		"character_name": "Tataru Taru",
+	}, nil, "")
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register = %d: %s", regRec.Code, regRec.Body.String())
+	}
+	playerCookies := regRec.Result().Cookies()
+
+	botKeyRec := doReq(t, h, http.MethodPost, "/api/v1/api-keys", map[string]any{
+		"label": "bot",
+		"scope": domain.ScopeDiscordBot,
+	}, adminCookies, "")
+	botKey := mustJSONMap(t, botKeyRec)["plaintext_key"].(string)
+
+	// Link player to Discord for testing /api/v1/discord/submissions overdraft protection
+	pCodeRec := doReq(t, h, http.MethodPost, "/api/v1/auth/discord-link/code", map[string]any{}, playerCookies, "")
+	pCode := mustDecodeJSON[domain.DiscordLinkCodeResponse](t, pCodeRec.Body.Bytes()).Code
+	_ = doReq(t, h, http.MethodPost, "/api/v1/discord/link/claim", map[string]any{
+		"code":             pCode,
+		"discord_user_id":  "444555666777888999",
+		"discord_username": "tataru_dc",
+	}, nil, botKey)
+
+	// Seed 1,000,000 Gil deposit for Tataru Taru
+	depRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "deposit", "member_name": "Tataru Taru", "amount_gil": 1_000_000, "tx_date": "2026-12-01",
+	}, adminCookies, "")
+	if depRec.Code != http.StatusCreated {
+		t.Fatalf("deposit = %d: %s", depRec.Code, depRec.Body.String())
+	}
+	depID := int64(mustJSONMap(t, depRec)["id"].(float64))
+
+	// Direct overdraft (> 1,000,000) must fail with 400
+	overRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "withdraw", "member_name": "Tataru Taru", "amount_gil": 1_200_000,
+	}, adminCookies, "")
+	if overRec.Code != http.StatusBadRequest {
+		t.Fatalf("overdraft direct withdrawal = %d, want 400: %s", overRec.Code, overRec.Body.String())
+	}
+
+	// Valid partial withdrawal (400,000) via "withdraw" alias succeeds -> 600,000 remaining
+	wdRec := doReq(t, h, http.MethodPost, "/api/v1/transactions", map[string]any{
+		"kind": "withdraw", "member_name": "Tataru Taru", "amount_gil": 400_000, "details": "Crafting gear",
+	}, adminCookies, "")
+	if wdRec.Code != http.StatusCreated {
+		t.Fatalf("valid withdrawal = %d: %s", wdRec.Code, wdRec.Body.String())
+	}
+	var wdTx domain.Transaction
+	_ = json.Unmarshal(wdRec.Body.Bytes(), &wdTx)
+	if wdTx.Kind != "withdrawal" || wdTx.ChestFlowGil != -400_000 || wdTx.Scope != "member_capital" {
+		t.Fatalf("unexpected withdrawal tx: %+v", wdTx)
+	}
+
+	// Editing original deposit down to 300,000 (< 400,000 already withdrawn) must be rejected
+	shrinkRec := doReq(t, h, http.MethodPut, fmt.Sprintf("/api/v1/transactions/%d", depID), map[string]any{
+		"kind": "deposit", "member_name": "Tataru Taru", "amount_gil": 300_000, "tx_date": "2026-12-01",
+	}, adminCookies, "")
+	if shrinkRec.Code != http.StatusBadRequest {
+		t.Fatalf("shrink deposit below withdrawn = %d, want 400: %s", shrinkRec.Code, shrinkRec.Body.String())
+	}
+
+	// Member submits a 350,000 withdrawal request via web -> succeeds (leaves 250,000 unreserved)
+	sub1 := doReq(t, h, http.MethodPost, "/api/v1/submissions", map[string]any{
+		"kind": "withdrawal", "amount_gil": 350_000, "details": "Relic mat",
+	}, playerCookies, "")
+	if sub1.Code != http.StatusCreated {
+		t.Fatalf("player withdrawal submission 1 = %d: %s", sub1.Code, sub1.Body.String())
+	}
+	sub1ID := int64(mustJSONMap(t, sub1)["id"].(float64))
+
+	// Second pending withdrawal for 300,000 via Discord bot exceeds 600k - 350k = 250k -> rejected 400
+	subOver := doReq(t, h, http.MethodPost, "/api/v1/discord/submissions", map[string]any{
+		"discord_user_id": "444555666777888999",
+		"kind":            "withdraw",
+		"amount_gil":      300_000,
+	}, nil, botKey)
+	if subOver.Code != http.StatusBadRequest {
+		t.Fatalf("cumulative pending withdrawal overdraft = %d, want 400: %s", subOver.Code, subOver.Body.String())
+	}
+
+	// Approving valid submission #1 reduces net deposit to 250,000 and reconciles cleanly
+	appRec := doReq(t, h, http.MethodPost, fmt.Sprintf("/api/v1/submissions/%d/approve", sub1ID), map[string]any{}, adminCookies, "")
+	if appRec.Code != http.StatusOK {
+		t.Fatalf("approve withdrawal = %d: %s", appRec.Code, appRec.Body.String())
+	}
+
+	ovMap := mustJSONMap(t, doReq(t, h, http.MethodGet, "/api/v1/overview", nil, adminCookies, ""))
+	if ovMap["reconciliation_ok"] != true || int64(ovMap["member_deposits_gil"].(float64)) != 250_000 || int64(ovMap["member_withdrawals_gil"].(float64)) != 750_000 {
+		t.Fatalf("unexpected overview after withdrawals: %v", ovMap)
+	}
+}

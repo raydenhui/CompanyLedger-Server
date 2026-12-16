@@ -144,3 +144,59 @@ func TestParseGilShorthand(t *testing.T) {
 		}
 	}
 }
+
+func TestWithdrawalBankAccountingAndShares(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	inputs := []TransactionCreateRequest{
+		{Kind: "deposit", MemberName: "Krile Baldesion", AmountGil: 10_000_000, TxDate: "2026-12-01"},
+		{Kind: "deposit", MemberName: "Tataru Taru", AmountGil: 5_000_000, TxDate: "2026-12-02"},
+		{Kind: "withdraw", MemberName: "Tataru Taru", AmountGil: 5_000_000, TxDate: "2026-12-03"},
+		{Kind: "withdrawal", MemberName: "Krile Baldesion", AmountGil: 2_000_000, TxDate: "2026-12-04"},
+	}
+
+	var txs []Transaction
+	for i, req := range inputs {
+		norm, err := NormalizeTransaction(req, "test", now)
+		if err != nil {
+			t.Fatalf("normalize[%d]: %v", i, err)
+		}
+		norm.ID = int64(i + 1)
+		txs = append(txs, norm)
+	}
+	if txs[2].Kind != "withdrawal" || txs[2].Scope != "member_capital" || txs[2].Category != "Member Withdrawal" {
+		t.Fatalf("withdraw alias normalized to %+v", txs[2])
+	}
+	if txs[2].ChestFlowGil != -5_000_000 || txs[2].AssetImpactGil != -5_000_000 {
+		t.Fatalf("unexpected chest/asset flow on withdrawal: %+v", txs[2])
+	}
+
+	ordered := ComputeRunningBalances(txs)
+	ov := ComputeOverview(FCSettings{FCName: "Seventh Dawn"}, ordered, nil)
+	if !ov.ReconciliationOK {
+		t.Fatalf("expected reconciliation_ok=true, got false: %+v", ov)
+	}
+	if ov.MemberDepositsGil != 8_000_000 || ov.MemberWithdrawalsGil != 7_000_000 {
+		t.Fatalf("deposits=%d withdrawals=%d, want 8000000 / 7000000", ov.MemberDepositsGil, ov.MemberWithdrawalsGil)
+	}
+	if ov.ContributingMembers != 1 {
+		t.Fatalf("contributing_members = %d, want 1 (only Krile has >0 net balance)", ov.ContributingMembers)
+	}
+	if ov.ChestBalanceGil != 8_000_000 || ov.TotalAssetsGil != 8_000_000 {
+		t.Fatalf("unexpected totals: chest=%d assets=%d", ov.ChestBalanceGil, ov.TotalAssetsGil)
+	}
+
+	memResp := ComputeMembersAndLoans(nil, ordered, 1000, now)
+	if memResp.Total.GrossDeposit != 15_000_000 || memResp.Total.TotalWithdrawn != 7_000_000 || memResp.Total.TotalDeposit != 8_000_000 {
+		t.Fatalf("member total = %+v", memResp.Total)
+	}
+	byName := map[string]MemberFinancialSummary{}
+	for _, m := range memResp.Members {
+		byName[m.Name] = m
+	}
+	if byName["Krile Baldesion"].SharePercent != 100.0 || byName["Krile Baldesion"].TotalDeposit != 8_000_000 {
+		t.Fatalf("Krile summary = %+v", byName["Krile Baldesion"])
+	}
+	if byName["Tataru Taru"].SharePercent != 0.0 || byName["Tataru Taru"].TotalDeposit != 0 || byName["Tataru Taru"].TotalWithdrawn != 5_000_000 {
+		t.Fatalf("Tataru summary = %+v", byName["Tataru Taru"])
+	}
+}

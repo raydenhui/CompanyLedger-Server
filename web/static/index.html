@@ -319,6 +319,7 @@
                   <select id="ledger-kind-filter" aria-label="Filter by transaction type" data-i18n-aria-label="ledger.kindFilterAria">
                     <option value="" data-i18n="ledger.allTypes">All types</option>
                     <option value="deposit" data-i18n="kind.deposit">Deposit</option>
+                    <option value="withdrawal" data-i18n="kind.withdrawal">Withdrawal</option>
                     <option value="income" data-i18n="kind.income">Income</option>
                     <option value="expense" data-i18n="kind.expense">Expense</option>
                     <option value="loan" data-i18n="kind.loan">Loan</option>
@@ -537,6 +538,7 @@
                     <tr>
                       <th scope="col" data-i18n="tbl.member">Member</th>
                       <th scope="col" class="num" data-i18n="tbl.totalDeposit">Total Deposit</th>
+                      <th scope="col" class="num" data-i18n="tbl.withdrawn">Withdrawn</th>
                       <th scope="col" data-i18n="tbl.share">Share</th>
                       <th scope="col" class="num" data-i18n="tbl.borrowed">Borrowed</th>
                       <th scope="col" class="num" data-i18n="tbl.repaid">Repaid</th>
@@ -801,6 +803,7 @@
         <div id="tx-presets" class="preset-row">
           <button type="button" class="chip-btn" data-preset="sub_salvage" data-i18n="preset.subSalvage">Sub Salvage</button>
           <button type="button" class="chip-btn" data-preset="deposit" data-i18n="preset.deposit">Member Deposit</button>
+          <button type="button" class="chip-btn" data-preset="withdrawal" data-i18n="preset.withdrawal">Member Withdrawal</button>
           <button type="button" class="chip-btn" data-preset="consumables" data-i18n="preset.consumables">Buy MRM / Tanks</button>
           <button type="button" class="chip-btn" data-preset="housing_bid" data-i18n="preset.housingBid">Housing Bid</button>
           <button type="button" class="chip-btn" data-preset="housing_refund" data-i18n="preset.housingRefund">Housing Refund</button>
@@ -814,6 +817,7 @@
           <label for="tx-kind" data-i18n="txDlg.kindLabel">Transaction Type</label>
           <select id="tx-kind" required>
             <option value="deposit" data-i18n="txDlg.kindDeposit">Deposit</option>
+            <option value="withdrawal" data-i18n="txDlg.kindWithdrawal">Member Withdrawal</option>
             <option value="income" data-i18n="txDlg.kindIncome">Company Income</option>
             <option value="expense" data-i18n="txDlg.kindExpense">Company Expense</option>
             <option value="loan" data-i18n="txDlg.kindLoan">Member Loan</option>
@@ -830,6 +834,7 @@
         <div class="field" id="tx-member-field">
           <label for="tx-member" data-i18n="txDlg.memberLabel">Member Name</label>
           <input id="tx-member" type="text" list="member-suggestions" placeholder="Character name" data-i18n-placeholder="txDlg.memberPlaceholder">
+          <span id="tx-withdraw-hint" class="muted text-sm" hidden></span>
           <datalist id="member-suggestions"></datalist>
         </div>
         <div class="field" id="tx-category-field">

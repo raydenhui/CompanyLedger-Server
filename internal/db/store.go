@@ -14,10 +14,41 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("conflict")
-	ErrExpired  = errors.New("expired")
+	ErrNotFound            = errors.New("not found")
+	ErrConflict            = errors.New("conflict")
+	ErrExpired             = errors.New("expired")
+	ErrInsufficientBalance = errors.New("insufficient balance")
 )
+
+func insufficientBalanceError(member string, available, requested int64) error {
+	return fmt.Errorf(
+		"%w: %s has %d Gil available to withdraw (requested %d Gil); use a loan to borrow more",
+		ErrInsufficientBalance,
+		strings.TrimSpace(member),
+		max(0, available),
+		requested,
+	)
+}
+
+func memberDepositBalanceTx(tx *sql.Tx, memberName string, excludeTxID int64) (int64, error) {
+	var bal int64
+	err := tx.QueryRow(`
+		SELECT COALESCE(SUM(CASE kind WHEN 'deposit' THEN amount_gil WHEN 'withdrawal' THEN -amount_gil ELSE 0 END), 0)
+		FROM transactions
+		WHERE LOWER(TRIM(member_name)) = LOWER(TRIM(?)) AND id <> ?
+	`, memberName, excludeTxID).Scan(&bal)
+	return bal, err
+}
+
+func pendingWithdrawalTotalTx(tx *sql.Tx, memberName string) (int64, error) {
+	var total int64
+	err := tx.QueryRow(`
+		SELECT COALESCE(SUM(amount_gil), 0)
+		FROM pending_submissions
+		WHERE status = 'pending' AND kind = 'withdrawal' AND LOWER(TRIM(member_name)) = LOWER(TRIM(?))
+	`, memberName).Scan(&total)
+	return total, err
+}
 
 // EnsureSessionSecret loads or generates a persistent HMAC signing secret.
 func (s *Store) EnsureSessionSecret(envOverride string) (string, error) {
@@ -222,6 +253,16 @@ func (s *Store) CreateTransaction(tx domain.Transaction, linkDeltaID *int64) (do
 	}
 	defer func() { _ = dbTx.Rollback() }()
 
+	if tx.Kind == "withdrawal" {
+		avail, err := memberDepositBalanceTx(dbTx, tx.MemberName, 0)
+		if err != nil {
+			return domain.Transaction{}, err
+		}
+		if tx.AmountGil > avail {
+			return domain.Transaction{}, insufficientBalanceError(tx.MemberName, avail, tx.AmountGil)
+		}
+	}
+
 	var dedupe any
 	if tx.DedupeKey != "" {
 		dedupe = tx.DedupeKey
@@ -329,6 +370,47 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 		return domain.Transaction{}, err
 	}
 	defer func() { _ = dbTx.Rollback() }()
+
+	var oldKind, oldMember string
+	err = dbTx.QueryRow(`SELECT kind, member_name FROM transactions WHERE id = ?`, id).Scan(&oldKind, &oldMember)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Transaction{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+
+	if tx.Kind == "withdrawal" {
+		avail, err := memberDepositBalanceTx(dbTx, tx.MemberName, id)
+		if err != nil {
+			return domain.Transaction{}, err
+		}
+		if tx.AmountGil > avail {
+			return domain.Transaction{}, insufficientBalanceError(tx.MemberName, avail, tx.AmountGil)
+		}
+	}
+	if oldKind == "deposit" {
+		availOld, err := memberDepositBalanceTx(dbTx, oldMember, id)
+		if err != nil {
+			return domain.Transaction{}, err
+		}
+		postOld := availOld
+		if strings.EqualFold(strings.TrimSpace(tx.MemberName), strings.TrimSpace(oldMember)) {
+			if tx.Kind == "deposit" {
+				postOld += tx.AmountGil
+			} else if tx.Kind == "withdrawal" {
+				postOld -= tx.AmountGil
+			}
+		}
+		if postOld < 0 {
+			return domain.Transaction{}, fmt.Errorf(
+				"%w: updating deposit for %s would leave withdrawn balance negative (%d Gil)",
+				ErrInsufficientBalance,
+				strings.TrimSpace(oldMember),
+				postOld,
+			)
+		}
+	}
 
 	updatedAt := now.In(s.location()).Format(time.RFC3339)
 	cleanActor := strings.TrimSpace(actor)

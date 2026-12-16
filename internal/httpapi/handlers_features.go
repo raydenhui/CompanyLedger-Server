@@ -163,6 +163,10 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 	}
 	saved, err := s.store.CreateSubmission(authCtx.UserID, authCtx.Name, norm, s.now())
 	if err != nil {
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to save submission")
 		return
 	}
@@ -211,6 +215,10 @@ func (s *Server) handleApproveSubmission(w http.ResponseWriter, r *http.Request)
 		}
 		if errors.Is(err, db.ErrConflict) {
 			writeError(w, http.StatusConflict, "submission is no longer pending")
+			return
+		}
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -263,6 +271,10 @@ func (s *Server) handleRejectSubmission(w http.ResponseWriter, r *http.Request) 
 		}
 		if errors.Is(err, db.ErrConflict) {
 			writeError(w, http.StatusConflict, "submission is no longer pending")
+			return
+		}
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

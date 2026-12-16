@@ -221,6 +221,10 @@ func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request)
 	}
 	saved, err := s.store.CreateTransaction(tx, req.DeltaID)
 	if err != nil {
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to save transaction")
 		return
 	}
@@ -265,6 +269,10 @@ func (s *Server) handleUpdateTransaction(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "transaction not found")
+			return
+		}
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to update transaction")

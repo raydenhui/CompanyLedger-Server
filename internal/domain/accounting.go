@@ -120,6 +120,8 @@ func NormalizeCategory(kind, raw string) string {
 		switch kind {
 		case "deposit":
 			return "Member Deposit"
+		case "withdrawal":
+			return "Member Withdrawal"
 		case "loan":
 			return "Loan Issued"
 		case "repayment":
@@ -171,7 +173,9 @@ func NormalizeTransaction(req TransactionCreateRequest, actor string, now time.T
 	switch kind {
 	case "repay":
 		kind = "repayment"
-	case "deposit", "income", "expense", "loan", "repayment", "legacy_investment":
+	case "withdraw":
+		kind = "withdrawal"
+	case "deposit", "withdrawal", "income", "expense", "loan", "repayment", "legacy_investment":
 	default:
 		return Transaction{}, fmt.Errorf("unsupported transaction kind: %q", req.Kind)
 	}
@@ -182,7 +186,7 @@ func NormalizeTransaction(req TransactionCreateRequest, actor string, now time.T
 	}
 
 	member := strings.TrimSpace(req.MemberName)
-	if (kind == "deposit" || kind == "loan" || kind == "repayment") && member == "" {
+	if (kind == "deposit" || kind == "withdrawal" || kind == "loan" || kind == "repayment") && member == "" {
 		return Transaction{}, fmt.Errorf("member_name is required for %s", kind)
 	}
 	if req.NoInterestDays < 0 {
@@ -193,7 +197,7 @@ func NormalizeTransaction(req TransactionCreateRequest, actor string, now time.T
 	scope := strings.ToLower(strings.TrimSpace(req.Scope))
 	if scope == "" {
 		switch kind {
-		case "deposit":
+		case "deposit", "withdrawal":
 			scope = "member_capital"
 		case "loan", "repayment", "legacy_investment":
 			scope = "pass_through"
@@ -210,6 +214,9 @@ func NormalizeTransaction(req TransactionCreateRequest, actor string, now time.T
 	case "deposit":
 		flow = req.AmountGil
 		impact = req.AmountGil
+	case "withdrawal":
+		flow = -req.AmountGil
+		impact = -req.AmountGil
 	case "income":
 		flow = req.AmountGil
 		impact = req.AmountGil
@@ -287,7 +294,7 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 		BalanceHistory:   []BalancePoint{},
 	}
 
-	contribSet := make(map[string]struct{})
+	memberNetCap := make(map[string]int64)
 	expenseByCat := make(map[string]*ExpenseBreakdownItem)
 	balanceByDate := make(map[string]int64)
 	var dates []string
@@ -309,8 +316,14 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 		switch tx.Kind {
 		case "deposit":
 			resp.MemberDepositsGil += tx.AmountGil
-			if tx.MemberName != "" {
-				contribSet[strings.ToLower(tx.MemberName)] = struct{}{}
+			if key := strings.ToLower(strings.TrimSpace(tx.MemberName)); key != "" {
+				memberNetCap[key] += tx.AmountGil
+			}
+		case "withdrawal":
+			resp.MemberDepositsGil -= tx.AmountGil
+			resp.MemberWithdrawalsGil += tx.AmountGil
+			if key := strings.ToLower(strings.TrimSpace(tx.MemberName)); key != "" {
+				memberNetCap[key] -= tx.AmountGil
 			}
 		case "loan":
 			totalBorrowed += tx.AmountGil
@@ -347,7 +360,11 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 		}
 	}
 
-	resp.ContributingMembers = len(contribSet)
+	for _, net := range memberNetCap {
+		if net > 0 {
+			resp.ContributingMembers++
+		}
+	}
 	resp.OutstandingLoansGil = maxInt64(0, totalBorrowed-totalRepaid)
 	resp.NetOperatingGil = resp.OperatingIncomeGil - resp.OperatingExpenseGil
 	resp.SubNetGil = resp.SubRevenueGil - resp.SubCapexGil
@@ -436,7 +453,6 @@ func ComputeMembersAndLoans(
 		}
 	}
 
-	var totalDeposits int64
 	for _, tx := range orderedTxs {
 		a := ensure(tx.MemberName)
 		if a == nil {
@@ -444,18 +460,29 @@ func ComputeMembersAndLoans(
 		}
 		switch tx.Kind {
 		case "deposit":
+			a.summary.GrossDeposit += tx.AmountGil
 			a.summary.TotalDeposit += tx.AmountGil
 			a.summary.DepositCount++
 			if a.summary.LastDeposit == "-" || tx.TxDate > a.summary.LastDeposit {
 				a.summary.LastDeposit = tx.TxDate
 			}
-			totalDeposits += tx.AmountGil
+		case "withdrawal":
+			a.summary.TotalWithdrawn += tx.AmountGil
+			a.summary.TotalDeposit -= tx.AmountGil
+			a.summary.WithdrawalCount++
 		case "loan":
 			a.summary.Borrowed += tx.AmountGil
 			a.lastLoanDt = tx.TxDate
 			a.noIntDays = tx.NoInterestDays
 		case "repayment":
 			a.summary.Repaid += tx.AmountGil
+		}
+	}
+
+	var totalPositiveDeposits int64
+	for _, a := range byName {
+		if a.summary.TotalDeposit > 0 {
+			totalPositiveDeposits += a.summary.TotalDeposit
 		}
 	}
 
@@ -471,8 +498,8 @@ func ComputeMembersAndLoans(
 	todayLocal := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 	for _, a := range byName {
 		s := a.summary
-		if totalDeposits > 0 {
-			s.SharePercent = math.Round((float64(s.TotalDeposit)/float64(totalDeposits))*1000) / 10
+		if s.TotalDeposit > 0 && totalPositiveDeposits > 0 {
+			s.SharePercent = math.Round((float64(s.TotalDeposit)/float64(totalPositiveDeposits))*1000) / 10
 		}
 		s.Arrears = maxInt64(0, s.Borrowed-s.Repaid)
 		if s.Arrears > 0 {
@@ -501,7 +528,10 @@ func ComputeMembersAndLoans(
 		}
 
 		total.TotalDeposit += s.TotalDeposit
+		total.GrossDeposit += s.GrossDeposit
+		total.TotalWithdrawn += s.TotalWithdrawn
 		total.DepositCount += s.DepositCount
+		total.WithdrawalCount += s.WithdrawalCount
 		total.Borrowed += s.Borrowed
 		total.Repaid += s.Repaid
 		total.Arrears += s.Arrears

@@ -662,8 +662,11 @@
       if (ms.member) {
         const grid = document.createElement("div");
         grid.className = "stat-strip";
+        const depNote = ms.member.total_withdrawn_gil > 0
+          ? `${ms.member.share_percent.toFixed(1)}% · -${fmtGil(ms.member.total_withdrawn_gil)}`
+          : `${ms.member.share_percent.toFixed(1)}%`;
         grid.append(
-          buildStatCell(t("dash.myChar.deposits"), fmtGil(ms.member.total_deposit_gil), `${ms.member.share_percent.toFixed(1)}%`),
+          buildStatCell(t("dash.myChar.deposits"), fmtGil(ms.member.total_deposit_gil), depNote),
           buildStatCell(
             t("dash.myChar.owed"),
             fmtGil(ms.member.arrears_gil),
@@ -673,6 +676,16 @@
           )
         );
         myBody.append(grid);
+        if (ms.member.total_deposit_gil > 0 && (isWriter() || mods.submissions)) {
+          const actRow = document.createElement("div");
+          actRow.className = "action-row";
+          actRow.append(
+            makeBtn(t("members.withdrawBtn"), "btn btn-secondary btn-sm", () => {
+              openMemberWithdrawModal(ms.character_name, !isWriter());
+            })
+          );
+          myBody.append(actRow);
+        }
         if (mods.submissions && ms.pending_submissions > 0) {
           myBody.append(badge(`${t("dash.myChar.pending")}: ${ms.pending_submissions}`, "badge-warn"));
         }
@@ -797,7 +810,7 @@
     rows.forEach((tx) => {
       const tr = document.createElement("tr");
       const kindTd = document.createElement("td");
-      kindTd.append(badge(tKind(tx.kind), tx.kind === "loan" ? "badge-warn" : ""));
+      kindTd.append(badge(tKind(tx.kind), tx.kind === "loan" || tx.kind === "withdrawal" ? "badge-warn" : ""));
 
       const flowTd = td(
         fmtSignedGil(tx.chest_flow_gil),
@@ -1255,6 +1268,9 @@
         const row = document.createElement("div");
         row.className = "action-row";
         row.append(makeBtn(t("common.edit"), "btn btn-ghost btn-sm", () => openMemberModal(m)));
+        if (m.total_deposit_gil > 0) {
+          row.append(makeBtn(t("members.withdrawBtn"), "btn btn-secondary btn-sm", () => openMemberWithdrawModal(m.name, false)));
+        }
         if (m.id > 0) {
           row.append(
             makeBtn(t("common.remove"), "btn btn-danger btn-sm", async () => {
@@ -1274,6 +1290,7 @@
       tr.append(
         td(m.name),
         td(fmtGil(m.total_deposit_gil), "num"),
+        td(fmtGil(m.total_withdrawn_gil || 0), "num"),
         shareTd,
         td(fmtGil(m.borrowed_gil), "num"),
         td(fmtGil(m.repaid_gil), "num"),
@@ -1452,12 +1469,33 @@
     });
   }
 
+  function updateWithdrawBalanceHint() {
+    const hint = $("tx-withdraw-hint");
+    if ($("tx-kind").value !== "withdrawal") {
+      hint.hidden = true;
+      hint.textContent = "";
+      return;
+    }
+    const name = ($("tx-member").value || "").trim().toLowerCase();
+    const list = state.members?.members || [];
+    const match = name ? list.find((m) => (m.name || "").trim().toLowerCase() === name) : null;
+    if (!match) {
+      hint.hidden = true;
+      hint.textContent = "";
+      return;
+    }
+    const avail = match.total_deposit_gil || 0;
+    hint.textContent = avail > 0 ? t("txDlg.availableBalance", { val: fmtGil(avail) }) : t("txDlg.noBalance");
+    hint.hidden = false;
+  }
+
   function syncTxDialogFields() {
     const kind = $("tx-kind").value;
-    const needsMember = kind === "deposit" || kind === "loan" || kind === "repayment";
+    const needsMember = kind === "deposit" || kind === "withdrawal" || kind === "loan" || kind === "repayment";
     $("tx-member-field").hidden = !needsMember;
     $("tx-category-field").hidden = kind !== "income" && kind !== "expense";
     $("tx-nointerest-field").hidden = kind !== "loan";
+    updateWithdrawBalanceHint();
   }
 
   function updateTxAmountPreview() {
@@ -1551,6 +1589,18 @@
     updateTxAmountPreview();
   }
 
+  function openMemberWithdrawModal(memberName, asSubmission = false) {
+    if (asSubmission) {
+      openSubmitTxModal();
+    } else {
+      openCreateTxModal();
+    }
+    $("tx-kind").value = "withdrawal";
+    $("tx-member").value = memberName || "";
+    syncTxDialogFields();
+    updateTxAmountPreview();
+  }
+
   function applyTxPreset(presetKey) {
     document.querySelectorAll("#tx-presets .chip-btn").forEach((b) => {
       b.classList.toggle("is-active", b.dataset.preset === presetKey);
@@ -1558,6 +1608,7 @@
     const map = {
       sub_salvage: { kind: "income", cat: "Submarine / Workshop", scope: "" },
       deposit: { kind: "deposit", cat: "", scope: "" },
+      withdrawal: { kind: "withdrawal", cat: "", scope: "" },
       consumables: { kind: "expense", cat: "Consumables Buying", scope: "" },
       housing_bid: { kind: "expense", cat: "Housing", scope: "pass_through" },
       housing_refund: { kind: "income", cat: "Housing", scope: "pass_through" },
@@ -1963,6 +2014,7 @@
   $("btn-subm-new").addEventListener("click", openSubmitTxModal);
 
   $("tx-kind").addEventListener("change", syncTxDialogFields);
+  $("tx-member").addEventListener("input", updateWithdrawBalanceHint);
   $("tx-amount").addEventListener("input", updateTxAmountPreview);
   $("tx-presets").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-preset]");
