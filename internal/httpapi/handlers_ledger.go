@@ -292,6 +292,10 @@ func (s *Server) handleDeleteTransaction(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusNotFound, "transaction not found")
 			return
 		}
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to delete transaction")
 		return
 	}

@@ -20,13 +20,41 @@ var (
 	ErrInsufficientBalance = errors.New("insufficient balance")
 )
 
+func formatGilCommas(n int64) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	s := fmt.Sprintf("%d", n)
+	if len(s) <= 3 {
+		if neg {
+			return "-" + s
+		}
+		return s
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	rem := len(s) % 3
+	if rem == 0 {
+		rem = 3
+	}
+	b.WriteString(s[:rem])
+	for i := rem; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
 func insufficientBalanceError(member string, available, requested int64) error {
 	return fmt.Errorf(
-		"%w: %s has %d Gil available to withdraw (requested %d Gil); use a loan to borrow more",
+		"%w: %s has %s Gil available to withdraw (requested %s Gil); use a loan to borrow more",
 		ErrInsufficientBalance,
 		strings.TrimSpace(member),
-		max(0, available),
-		requested,
+		formatGilCommas(max(0, available)),
+		formatGilCommas(requested),
 	)
 }
 
@@ -333,6 +361,7 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 	}
 	defer memberStmt.Close()
 
+	checkedMembers := make(map[string]string)
 	for _, t := range txs {
 		var dedupe any
 		if t.DedupeKey != "" {
@@ -351,9 +380,38 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 			imported++
 			if t.MemberName != "" {
 				_, _ = memberStmt.Exec(t.MemberName, t.CreatedAt)
+				if t.Kind == "withdrawal" {
+					key := strings.ToLower(strings.TrimSpace(t.MemberName))
+					if _, exists := checkedMembers[key]; !exists {
+						checkedMembers[key] = strings.TrimSpace(t.MemberName)
+					}
+				}
 			}
 		} else {
 			skipped++
+		}
+	}
+
+	if len(checkedMembers) > 0 {
+		keys := make([]string, 0, len(checkedMembers))
+		for k := range checkedMembers {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			displayName := checkedMembers[k]
+			bal, err := memberDepositBalanceTx(dbTx, displayName, 0)
+			if err != nil {
+				return 0, 0, err
+			}
+			if bal < 0 {
+				return 0, 0, fmt.Errorf(
+					"%w: imported withdrawals for %s exceed total deposits by %s Gil",
+					ErrInsufficientBalance,
+					displayName,
+					formatGilCommas(-bal),
+				)
+			}
 		}
 	}
 
@@ -404,10 +462,10 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 		}
 		if postOld < 0 {
 			return domain.Transaction{}, fmt.Errorf(
-				"%w: updating deposit for %s would leave withdrawn balance negative (%d Gil)",
+				"%w: updating deposit for %s would leave withdrawn balance negative (%s Gil)",
 				ErrInsufficientBalance,
 				strings.TrimSpace(oldMember),
-				postOld,
+				formatGilCommas(postOld),
 			)
 		}
 	}
@@ -452,9 +510,38 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 	return domain.Transaction{}, ErrNotFound
 }
 
-// DeleteTransaction deletes a transaction by ID.
+// DeleteTransaction deletes a transaction by ID unless doing so would overdraw a member's deposits.
 func (s *Store) DeleteTransaction(id int64) error {
-	res, err := s.sql.Exec(`DELETE FROM transactions WHERE id = ?`, id)
+	dbTx, err := s.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dbTx.Rollback() }()
+
+	var kind, memberName string
+	err = dbTx.QueryRow(`SELECT kind, member_name FROM transactions WHERE id = ?`, id).Scan(&kind, &memberName)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if kind == "deposit" {
+		postBal, err := memberDepositBalanceTx(dbTx, memberName, id)
+		if err != nil {
+			return err
+		}
+		if postBal < 0 {
+			return fmt.Errorf(
+				"%w: deleting deposit for %s would leave withdrawn balance negative (%s Gil)",
+				ErrInsufficientBalance,
+				strings.TrimSpace(memberName),
+				formatGilCommas(postBal),
+			)
+		}
+	}
+
+	res, err := dbTx.Exec(`DELETE FROM transactions WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -462,7 +549,7 @@ func (s *Store) DeleteTransaction(id int64) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return dbTx.Commit()
 }
 
 // ListMembers returns all members ordered by character name.

@@ -560,7 +560,8 @@
       "tbl.withdrawn": "Withdrawn",
       "members.withdrawBtn": "Withdraw",
       "txDlg.availableBalance": "Available bank balance: {val}",
-      "txDlg.noBalance": "No withdrawable deposit balance (use a Loan if borrowing)."
+      "txDlg.noBalance": "No withdrawable deposit balance (use a Loan if borrowing).",
+      "txDlg.exceedsBalance": "Exceeds available bank balance ({val}). Use a Loan to borrow more."
     },
     "ja": {
       "meta.pageTitle": "{page} | {brand}",
@@ -1110,7 +1111,8 @@
       "tbl.withdrawn": "累計引き出し",
       "members.withdrawBtn": "引き出す",
       "txDlg.availableBalance": "引き出し可能残高: {val}",
-      "txDlg.noBalance": "引き出し可能な預入残高がありません（借入は貸付をご利用ください）。"
+      "txDlg.noBalance": "引き出し可能な預入残高がありません（借入は貸付をご利用ください）。",
+      "txDlg.exceedsBalance": "引き出し可能残高（{val}）を超えています。借入は貸付をご利用ください。"
     },
     "de": {
       "meta.pageTitle": "{page} | {brand}",
@@ -1660,7 +1662,8 @@
       "tbl.withdrawn": "Ausgezahlt",
       "members.withdrawBtn": "Abheben",
       "txDlg.availableBalance": "Verfügbares Guthaben: {val}",
-      "txDlg.noBalance": "Kein auszahlbares Guthaben (für Kredite bitte Darlehen wählen)."
+      "txDlg.noBalance": "Kein auszahlbares Guthaben (für Kredite bitte Darlehen wählen).",
+      "txDlg.exceedsBalance": "Überschreitet das verfügbare Guthaben ({val}). Für Kredite bitte Darlehen wählen."
     },
     "fr": {
       "meta.pageTitle": "{page} | {brand}",
@@ -2210,7 +2213,8 @@
       "tbl.withdrawn": "Retiré",
       "members.withdrawBtn": "Retirer",
       "txDlg.availableBalance": "Solde disponible : {val}",
-      "txDlg.noBalance": "Aucun dépôt retirable (utilisez un prêt pour emprunter)."
+      "txDlg.noBalance": "Aucun dépôt retirable (utilisez un prêt pour emprunter).",
+      "txDlg.exceedsBalance": "Dépasse le solde disponible ({val}). Utilisez un prêt pour emprunter."
     },
     "zh-TW": {
       "meta.pageTitle": "{page} | {brand}",
@@ -2760,7 +2764,8 @@
       "tbl.withdrawn": "已提領",
       "members.withdrawBtn": "提領",
       "txDlg.availableBalance": "可提領餘額：{val}",
-      "txDlg.noBalance": "無可提領的存款餘額（如需額外借款請選擇借出）。"
+      "txDlg.noBalance": "無可提領的存款餘額（如需額外借款請選擇借出）。",
+      "txDlg.exceedsBalance": "超過可提領餘額（{val}）。如需額外借款請選擇借出。"
     },
     "zh-CN": {
       "meta.pageTitle": "{page} | {brand}",
@@ -3310,7 +3315,8 @@
       "tbl.withdrawn": "已取款",
       "members.withdrawBtn": "取款",
       "txDlg.availableBalance": "可取款余额：{val}",
-      "txDlg.noBalance": "没有可取款的存款余额（如需额外借款请使用贷款）。"
+      "txDlg.noBalance": "没有可取款的存款余额（如需额外借款请使用贷款）。",
+      "txDlg.exceedsBalance": "超过可取款余额（{val}）。如需额外借款请使用贷款。"
     },
     "ko": {
       "meta.pageTitle": "{page} | {brand}",
@@ -3860,7 +3866,8 @@
       "tbl.withdrawn": "출금액",
       "members.withdrawBtn": "출금",
       "txDlg.availableBalance": "출금 가능 잔액: {val}",
-      "txDlg.noBalance": "출금 가능한 예치 잔액이 없습니다 (추가 대여는 대출을 이용하세요)."
+      "txDlg.noBalance": "출금 가능한 예치 잔액이 없습니다 (추가 대여는 대출을 이용하세요).",
+      "txDlg.exceedsBalance": "출금 가능 잔액({val})을 초과합니다. 추가 대여는 대출을 이용하세요."
     }
   } /*__I18N_JSON_END__*/;
 
