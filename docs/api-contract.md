@@ -64,7 +64,8 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 
 - `GET /api/v1/overview`
   - Computes from SQLite (including toggleable `modules` flags and FC Savings Goal):
-    - `total_assets_gil`, `chest_balance_gil`, `member_deposits_gil`, `outstanding_loans_gil`
+    - `total_assets_gil`, `chest_balance_gil`, `member_deposits_gil`, `member_withdrawals_gil`,
+      `outstanding_loans_gil`
     - `operating_income_gil`, `operating_expense_gil`, `net_operating_gil`
     - `housing_expense_gil`, `sub_net_gil`
     - `savings_goal_name`, `savings_goal_gil`, `pending_submissions_count`, `modules`
@@ -85,8 +86,9 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 - `GET /api/v1/transactions?limit=50&offset=0&kind=&scope=&since_id=`
   - Replaces `Ledger` and `FormRecord(Current)` polling. Supports `since_id` cursor so `fcfinance`
     can fetch only newly created transactions.
-- `POST /api/v1/transactions` — creates a ledger transaction (`deposit`, `income`, `expense`, `loan`,
-  `repayment`, optional `pass_through` scope and optional `delta_id` link).
+- `POST /api/v1/transactions` — creates a ledger transaction (`deposit`, `withdrawal`/`withdraw`,
+  `income`, `expense`, `loan`, `repayment`, optional `pass_through` scope and optional `delta_id`
+  link). Withdrawals are capped at the member's net deposited balance (`deposits - withdrawals`).
 - `PUT /api/v1/transactions/{id}` (officer/admin only) — updates an existing transaction in place and
   recomputes chronological running chest balances.
 - `DELETE /api/v1/transactions/{id}` (officer/admin only) — deletes a transaction and recomputes balances.

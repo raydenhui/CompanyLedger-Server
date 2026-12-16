@@ -215,6 +215,10 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 	}
 	saved, err := s.store.CreateSubmission(profile.UserID, actorName, norm, s.now())
 	if err != nil {
+		if errors.Is(err, db.ErrInsufficientBalance) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to save submission")
 		return
 	}

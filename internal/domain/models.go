@@ -278,6 +278,7 @@ type OverviewResponse struct {
 	ChestBalanceGil         int64                  `json:"chest_balance_gil"`
 	MemberDepositsGil       int64                  `json:"member_deposits_gil"`
 	ContributingMembers     int                    `json:"contributing_members"`
+	MemberWithdrawalsGil    int64                  `json:"member_withdrawals_gil"`
 	OutstandingLoansGil     int64                  `json:"outstanding_loans_gil"`
 	ActiveLoanCount         int                    `json:"active_loan_count"`
 	OperatingIncomeGil      int64                  `json:"operating_income_gil"`
@@ -302,19 +303,22 @@ type OverviewResponse struct {
 
 // MemberFinancialSummary mirrors per-member contribution and loan totals.
 type MemberFinancialSummary struct {
-	ID            int64   `json:"id,omitempty"`
-	Name          string  `json:"name"`
-	Role          string  `json:"role,omitempty"`
-	DiscordUserID string  `json:"discord_user_id,omitempty"`
-	IsActive      bool    `json:"is_active"`
-	TotalDeposit  int64   `json:"total_deposit_gil"`
-	SharePercent  float64 `json:"share_percent"`
-	DepositCount  int     `json:"deposit_count"`
-	LastDeposit   string  `json:"last_deposit"`
-	Borrowed      int64   `json:"borrowed_gil"`
-	Repaid        int64   `json:"repaid_gil"`
-	Arrears       int64   `json:"arrears_gil"`
-	Status        string  `json:"status"`
+	ID              int64   `json:"id,omitempty"`
+	Name            string  `json:"name"`
+	Role            string  `json:"role,omitempty"`
+	DiscordUserID   string  `json:"discord_user_id,omitempty"`
+	IsActive        bool    `json:"is_active"`
+	TotalDeposit    int64   `json:"total_deposit_gil"`
+	GrossDeposit    int64   `json:"gross_deposit_gil"`
+	TotalWithdrawn  int64   `json:"total_withdrawn_gil"`
+	SharePercent    float64 `json:"share_percent"`
+	DepositCount    int     `json:"deposit_count"`
+	WithdrawalCount int     `json:"withdrawal_count"`
+	LastDeposit     string  `json:"last_deposit"`
+	Borrowed        int64   `json:"borrowed_gil"`
+	Repaid          int64   `json:"repaid_gil"`
+	Arrears         int64   `json:"arrears_gil"`
+	Status          string  `json:"status"`
 }
 
 // ActiveLoanSummary describes an unpaid member loan with overdue interest.

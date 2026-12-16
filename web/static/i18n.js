@@ -552,7 +552,15 @@
       "toast.discordCodeCreated": "Discord link code generated",
       "toast.discordCmdCopied": "Copied /fc link command",
       "toast.discordCopyFail": "Copy failed; copy the command manually",
-      "toast.discordUnlinked": "Discord account unlinked"
+      "toast.discordUnlinked": "Discord account unlinked",
+      "kind.withdrawal": "Withdrawal",
+      "cat.memberWithdrawal": "Member Withdrawal",
+      "txDlg.kindWithdrawal": "Member Withdrawal",
+      "preset.withdrawal": "Member Withdrawal",
+      "tbl.withdrawn": "Withdrawn",
+      "members.withdrawBtn": "Withdraw",
+      "txDlg.availableBalance": "Available bank balance: {val}",
+      "txDlg.noBalance": "No withdrawable deposit balance (use a Loan if borrowing)."
     },
     "ja": {
       "meta.pageTitle": "{page} | {brand}",
@@ -1094,7 +1102,15 @@
       "toast.discordCodeCreated": "Discord 連携コードを発行しました",
       "toast.discordCmdCopied": "/fc link コマンドをコピーしました",
       "toast.discordCopyFail": "コピーに失敗しました。手動でコマンドをコピーしてください",
-      "toast.discordUnlinked": "Discord アカウントの連携を解除しました"
+      "toast.discordUnlinked": "Discord アカウントの連携を解除しました",
+      "kind.withdrawal": "引き出し",
+      "cat.memberWithdrawal": "メンバー引き出し",
+      "txDlg.kindWithdrawal": "メンバー引き出し",
+      "preset.withdrawal": "メンバー引き出し",
+      "tbl.withdrawn": "累計引き出し",
+      "members.withdrawBtn": "引き出す",
+      "txDlg.availableBalance": "引き出し可能残高: {val}",
+      "txDlg.noBalance": "引き出し可能な預入残高がありません（借入は貸付をご利用ください）。"
     },
     "de": {
       "meta.pageTitle": "{page} | {brand}",
@@ -1636,7 +1652,15 @@
       "toast.discordCodeCreated": "Discord-Verknüpfungscode erstellt",
       "toast.discordCmdCopied": "/fc link-Befehl kopiert",
       "toast.discordCopyFail": "Kopieren fehlgeschlagen; Befehl manuell kopieren",
-      "toast.discordUnlinked": "Discord-Verknüpfung entfernt"
+      "toast.discordUnlinked": "Discord-Verknüpfung entfernt",
+      "kind.withdrawal": "Auszahlung",
+      "cat.memberWithdrawal": "Mitgliederauszahlung",
+      "txDlg.kindWithdrawal": "Mitgliederauszahlung",
+      "preset.withdrawal": "Mitgliederauszahlung",
+      "tbl.withdrawn": "Ausgezahlt",
+      "members.withdrawBtn": "Abheben",
+      "txDlg.availableBalance": "Verfügbares Guthaben: {val}",
+      "txDlg.noBalance": "Kein auszahlbares Guthaben (für Kredite bitte Darlehen wählen)."
     },
     "fr": {
       "meta.pageTitle": "{page} | {brand}",
@@ -2178,7 +2202,15 @@
       "toast.discordCodeCreated": "Code de liaison Discord généré",
       "toast.discordCmdCopied": "Commande /fc link copiée",
       "toast.discordCopyFail": "Échec de la copie ; copiez la commande manuellement",
-      "toast.discordUnlinked": "Compte Discord délié"
+      "toast.discordUnlinked": "Compte Discord délié",
+      "kind.withdrawal": "Retrait",
+      "cat.memberWithdrawal": "Retrait membre",
+      "txDlg.kindWithdrawal": "Retrait membre",
+      "preset.withdrawal": "Retrait membre",
+      "tbl.withdrawn": "Retiré",
+      "members.withdrawBtn": "Retirer",
+      "txDlg.availableBalance": "Solde disponible : {val}",
+      "txDlg.noBalance": "Aucun dépôt retirable (utilisez un prêt pour emprunter)."
     },
     "zh-TW": {
       "meta.pageTitle": "{page} | {brand}",
@@ -2720,7 +2752,15 @@
       "toast.discordCodeCreated": "已產生 Discord 綁定碼",
       "toast.discordCmdCopied": "已複製 /fc link 指令",
       "toast.discordCopyFail": "複製失敗，請手動複製指令",
-      "toast.discordUnlinked": "已解除 Discord 帳號綁定"
+      "toast.discordUnlinked": "已解除 Discord 帳號綁定",
+      "kind.withdrawal": "提領",
+      "cat.memberWithdrawal": "成員提領",
+      "txDlg.kindWithdrawal": "成員提領",
+      "preset.withdrawal": "成員提領",
+      "tbl.withdrawn": "已提領",
+      "members.withdrawBtn": "提領",
+      "txDlg.availableBalance": "可提領餘額：{val}",
+      "txDlg.noBalance": "無可提領的存款餘額（如需額外借款請選擇借出）。"
     },
     "zh-CN": {
       "meta.pageTitle": "{page} | {brand}",
@@ -3262,7 +3302,15 @@
       "toast.discordCodeCreated": "已生成 Discord 绑定码",
       "toast.discordCmdCopied": "已复制 /fc link 指令",
       "toast.discordCopyFail": "复制失败，请手动复制指令",
-      "toast.discordUnlinked": "已解除 Discord 账号绑定"
+      "toast.discordUnlinked": "已解除 Discord 账号绑定",
+      "kind.withdrawal": "取款",
+      "cat.memberWithdrawal": "成员取款",
+      "txDlg.kindWithdrawal": "成员取款",
+      "preset.withdrawal": "成员取款",
+      "tbl.withdrawn": "已取款",
+      "members.withdrawBtn": "取款",
+      "txDlg.availableBalance": "可取款余额：{val}",
+      "txDlg.noBalance": "没有可取款的存款余额（如需额外借款请使用贷款）。"
     },
     "ko": {
       "meta.pageTitle": "{page} | {brand}",
@@ -3804,12 +3852,21 @@
       "toast.discordCodeCreated": "Discord 연동 코드가 생성되었습니다",
       "toast.discordCmdCopied": "/fc link 명령을 복사했습니다",
       "toast.discordCopyFail": "복사에 실패했습니다. 명령을 직접 복사해 주세요",
-      "toast.discordUnlinked": "Discord 계정 연동이 해제되었습니다"
+      "toast.discordUnlinked": "Discord 계정 연동이 해제되었습니다",
+      "kind.withdrawal": "출금",
+      "cat.memberWithdrawal": "부대원 출금",
+      "txDlg.kindWithdrawal": "부대원 출금",
+      "preset.withdrawal": "부대원 출금",
+      "tbl.withdrawn": "출금액",
+      "members.withdrawBtn": "출금",
+      "txDlg.availableBalance": "출금 가능 잔액: {val}",
+      "txDlg.noBalance": "출금 가능한 예치 잔액이 없습니다 (추가 대여는 대출을 이용하세요)."
     }
   } /*__I18N_JSON_END__*/;
 
   const KIND_KEY = {
     deposit: "kind.deposit",
+    withdrawal: "kind.withdrawal",
     income: "kind.income",
     expense: "kind.expense",
     loan: "kind.loan",
@@ -3831,6 +3888,7 @@
     "Member Continuing Fund": "cat.continuingFund",
     "Others": "cat.others",
     "Member Deposit": "cat.memberDeposit",
+    "Member Withdrawal": "cat.memberWithdrawal",
     "Loan Issued": "cat.loanIssued",
     "Loan Repayment": "cat.loanRepayment",
     "Housing Lottery Bid": "cat.lotteryBid",

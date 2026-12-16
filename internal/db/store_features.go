@@ -356,7 +356,28 @@ func clampStock(v, maxVal int) int {
 // CreateSubmission stores a player-reported financial entry awaiting officer approval.
 func (s *Store) CreateSubmission(userID int64, submitterName string, tx domain.Transaction, now time.Time) (domain.PendingSubmission, error) {
 	ts := s.formatNow(now)
-	res, err := s.sql.Exec(`
+	dbTx, err := s.sql.Begin()
+	if err != nil {
+		return domain.PendingSubmission{}, err
+	}
+	defer func() { _ = dbTx.Rollback() }()
+
+	if tx.Kind == "withdrawal" {
+		netBal, err := memberDepositBalanceTx(dbTx, tx.MemberName, 0)
+		if err != nil {
+			return domain.PendingSubmission{}, err
+		}
+		pendW, err := pendingWithdrawalTotalTx(dbTx, tx.MemberName)
+		if err != nil {
+			return domain.PendingSubmission{}, err
+		}
+		avail := max(0, netBal-pendW)
+		if tx.AmountGil > avail {
+			return domain.PendingSubmission{}, insufficientBalanceError(tx.MemberName, avail, tx.AmountGil)
+		}
+	}
+
+	res, err := dbTx.Exec(`
 		INSERT INTO pending_submissions
 		(submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
 		 amount_gil, no_interest_days, details, status, created_at)
@@ -367,6 +388,9 @@ func (s *Store) CreateSubmission(userID int64, submitterName string, tx domain.T
 		return domain.PendingSubmission{}, err
 	}
 	id, _ := res.LastInsertId()
+	if err := dbTx.Commit(); err != nil {
+		return domain.PendingSubmission{}, err
+	}
 	return s.getSubmissionByID(id)
 }
 
@@ -497,6 +521,16 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 	}, reviewer, now)
 	if err != nil {
 		return domain.PendingSubmission{}, domain.Transaction{}, err
+	}
+
+	if norm.Kind == "withdrawal" {
+		avail, err := memberDepositBalanceTx(dbTx, norm.MemberName, 0)
+		if err != nil {
+			return domain.PendingSubmission{}, domain.Transaction{}, err
+		}
+		if norm.AmountGil > avail {
+			return domain.PendingSubmission{}, domain.Transaction{}, insufficientBalanceError(norm.MemberName, avail, norm.AmountGil)
+		}
 	}
 
 	txRes, err := dbTx.Exec(`
@@ -789,6 +823,8 @@ func parseLocalKind(raw any) string {
 			return "loan"
 		case 4:
 			return "repayment"
+		case 5:
+			return "withdrawal"
 		}
 	case string:
 		return strings.ToLower(strings.TrimSpace(v))
