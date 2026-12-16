@@ -195,6 +195,7 @@ func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	authCtx := getAuth(r)
+	actor := authCtx.Name
 	if req.Source == "" && authCtx.AuthType == "api_key" {
 		if authCtx.KeyScope == domain.ScopeDiscordBot {
 			req.Source = "discord"
@@ -202,8 +203,18 @@ func (s *Server) handleCreateTransaction(w http.ResponseWriter, r *http.Request)
 			req.Source = "plugin"
 		}
 	}
+	if authCtx.AuthType == "api_key" && authCtx.KeyScope == domain.ScopeDiscordBot && strings.TrimSpace(req.CreatedBy) != "" {
+		cleanActor, cerr := domain.ValidateCharacterName(req.CreatedBy, false)
+		if cerr != nil {
+			writeError(w, http.StatusBadRequest, cerr.Error())
+			return
+		}
+		if cleanActor != "" {
+			actor = cleanActor
+		}
+	}
 
-	tx, err := domain.NormalizeTransaction(req, authCtx.Name, s.now())
+	tx, err := domain.NormalizeTransaction(req, actor, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

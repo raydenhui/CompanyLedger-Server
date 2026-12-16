@@ -1322,8 +1322,10 @@
 
   function openUserEditDialog(u) {
     $("edit-user-id").value = String(u.id);
-    $("edit-user-username").textContent = u.username;
+    $("edit-user-username").value = u.username;
     $("edit-user-character").value = u.character_name || "";
+    $("edit-user-discord-id").value = u.discord_user_id || "";
+    $("btn-edit-user-clear-discord").hidden = !(u.discord_user_id || "");
     $("edit-user-role").value = u.role || "member";
     $("edit-user-active").checked = Boolean(u.is_active);
     $("edit-user-password").value = "";
@@ -1434,9 +1436,13 @@
         );
       }
       act.append(row);
+      const discordDisplay = u.discord_username
+        ? `@${u.discord_username}`
+        : (u.discord_user_id || "-");
       tr.append(
         td(u.username),
         td(u.character_name || "-"),
+        td(discordDisplay),
         td(tRole(u.role)),
         st,
         td(u.last_login_at ? fmtDateTime(u.last_login_at) : t("common.never")),
@@ -1810,7 +1816,27 @@
     }
   });
 
-  $("btn-account").addEventListener("click", () => {
+  function renderProfileDiscordSection() {
+    const me = state.me || {};
+    const statusEl = $("prof-discord-status");
+    const detailEl = $("prof-discord-detail");
+    const genBtn = $("btn-gen-discord-code");
+    const unlinkBtn = $("btn-unlink-discord");
+    const linked = Boolean(me.discord_user_id);
+
+    statusEl.textContent = t(linked ? "profileDlg.discordLinked" : "profileDlg.discordUnlinked");
+    statusEl.className = `badge ${linked ? "badge-ok" : ""}`.trim();
+    if (linked) {
+      const label = me.discord_username ? `@${me.discord_username} (${me.discord_user_id})` : me.discord_user_id;
+      detailEl.textContent = label;
+    } else {
+      detailEl.textContent = t("profileDlg.discordDesc");
+    }
+    genBtn.textContent = t(linked ? "profileDlg.discordRegenBtn" : "profileDlg.discordGenBtn");
+    unlinkBtn.hidden = !linked;
+  }
+
+  $("btn-account").addEventListener("click", async () => {
     const me = state.me;
     if (!me?.authenticated) return;
     const isOAuthOnly = me.username !== "admin" && !(me.user_id > 0);
@@ -1818,6 +1844,8 @@
     $("profile-local-forms").hidden = isOAuthOnly;
     $("profile-form-error").hidden = true;
     $("password-form-error").hidden = true;
+    $("profile-discord-error").hidden = true;
+    $("prof-discord-code-box").hidden = true;
     if (!isOAuthOnly) {
       const isBuiltinAdmin = me.username === "admin";
       $("prof-username").value = isBuiltinAdmin ? "admin" : (me.username || "");
@@ -1826,8 +1854,58 @@
       $("prof-character").value = me.character_name || "";
       $("pw-current").value = "";
       $("pw-new").value = "";
+      renderProfileDiscordSection();
     }
     openDialog("profile-dialog");
+    if (!isOAuthOnly) {
+      try {
+        const fresh = await api("/api/v1/auth/me");
+        if (fresh?.authenticated) {
+          state.me = fresh;
+          $("prof-character").value = fresh.character_name || "";
+          renderProfileDiscordSection();
+          updateShellChrome();
+        }
+      } catch {
+        // Keep current cached session info if offline or transient error.
+      }
+    }
+  });
+
+  $("btn-gen-discord-code").addEventListener("click", async () => {
+    $("profile-discord-error").hidden = true;
+    try {
+      const res = await api("/api/v1/auth/discord-link/code", { method: "POST", body: {} });
+      const mins = Math.max(1, Math.round((res.expires_in_seconds || 600) / 60));
+      $("prof-discord-code-hint").textContent = t("profileDlg.discordCodeHint", { minutes: mins });
+      $("prof-discord-cmd").textContent = res.command || `/fc link ${res.code || ""}`;
+      $("prof-discord-expiry").textContent = res.expires_at ? fmtDateTime(res.expires_at) : "";
+      $("prof-discord-code-box").hidden = false;
+      toast(t("toast.discordCodeCreated"));
+    } catch (err) {
+      $("profile-discord-error").textContent = err.message;
+      $("profile-discord-error").hidden = false;
+    }
+  });
+
+  $("btn-copy-discord-cmd").addEventListener("click", () => {
+    copyText($("prof-discord-cmd").textContent || "", "toast.discordCmdCopied", "toast.discordCopyFail");
+  });
+
+  $("btn-unlink-discord").addEventListener("click", async () => {
+    $("profile-discord-error").hidden = true;
+    try {
+      await api("/api/v1/auth/discord-link", { method: "DELETE" });
+      state.me.discord_user_id = "";
+      state.me.discord_username = "";
+      $("prof-discord-code-box").hidden = true;
+      renderProfileDiscordSection();
+      toast(t("toast.discordUnlinked"));
+      await refreshAll();
+    } catch (err) {
+      $("profile-discord-error").textContent = err.message;
+      $("profile-discord-error").hidden = false;
+    }
   });
 
   $("profile-form").addEventListener("submit", async (e) => {
@@ -2315,6 +2393,15 @@
     }
   });
 
+  $("edit-user-discord-id").addEventListener("input", () => {
+    $("btn-edit-user-clear-discord").hidden = !$("edit-user-discord-id").value.trim();
+  });
+
+  $("btn-edit-user-clear-discord").addEventListener("click", () => {
+    $("edit-user-discord-id").value = "";
+    $("btn-edit-user-clear-discord").hidden = true;
+  });
+
   $("user-edit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!e.target.reportValidity()) return;
@@ -2325,6 +2412,7 @@
         method: "PUT",
         body: {
           character_name: $("edit-user-character").value.trim(),
+          discord_user_id: $("edit-user-discord-id").value.trim(),
           role: $("edit-user-role").value,
           is_active: $("edit-user-active").checked,
           new_password: $("edit-user-password").value,

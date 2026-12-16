@@ -26,6 +26,11 @@ Run full HTTP integration tests against an ephemeral SQLite database (`:memory:`
   - Transaction inline editing (`PUT /api/v1/transactions/{id}`) and player submission approve/reject/withdraw queue.
   - FC Chest Resource Watchlist CRUD/delta adjusters, partial settings updates, My Character summary,
     and idempotent local plugin backup JSON imports.
+- **Discord binding & RBAC checks (`internal/httpapi/discord_binding_test.go`):**
+  - 10-minute single-use code generation/claim/unlink for built-in admin and registered player
+    accounts, expired code & duplicate Discord ID conflict (`409`), admin user Discord ID edits,
+    disabled user checks, and strict `discord_bot` scope isolation (`plugin_sync` / `readonly` keys
+    and member sessions rejected with `403`).
 - **End-to-end financial invariants:** Posting a sequence of deposits, loans, repayments, expenses,
   and chest audits produces exact expected balances and variances.
 - **Idempotency & concurrency:** Replaying identical `voyages` sync payloads or concurrent Chest

@@ -26,9 +26,10 @@ const (
 )
 
 var (
-	usernamePattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{3,32}$`)
-	webhookPathPattern = regexp.MustCompile(`^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+$`)
-	dummyBcryptHash    = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+	usernamePattern         = regexp.MustCompile(`^[A-Za-z0-9._-]{3,32}$`)
+	discordSnowflakePattern = regexp.MustCompile(`^[0-9]{17,20}$`)
+	webhookPathPattern      = regexp.MustCompile(`^/api/webhooks/[0-9]+/[A-Za-z0-9._-]+$`)
+	dummyBcryptHash         = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
 )
 
 // SessionClaims represents a signed browser session token.
@@ -100,6 +101,78 @@ func ValidateCharacterName(raw string, required bool) (string, error) {
 		}
 	}
 	return cleaned, nil
+}
+
+// ValidateDiscordUserID validates a Discord numeric snowflake ID (17-20 ASCII digits).
+func ValidateDiscordUserID(raw string, required bool) (string, error) {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		if required {
+			return "", errors.New("discord_user_id is required")
+		}
+		return "", nil
+	}
+	if !discordSnowflakePattern.MatchString(cleaned) {
+		return "", errors.New("discord_user_id must be a 17-20 digit Discord user ID")
+	}
+	return cleaned, nil
+}
+
+// ValidateDiscordUsername sanitizes a Discord username or handle for display (up to 64 runes).
+func ValidateDiscordUsername(raw string) string {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return ""
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range cleaned {
+		if r < 0x20 || r == 0x7f || r == '<' || r == '>' {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if count >= 64 {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// GenerateDiscordLinkCode creates an uppercase one-time link code formatted as CL-LINK-XXXX-XXXX.
+func GenerateDiscordLinkCode() (string, error) {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	raw := make([]byte, 8)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.Grow(17)
+	b.WriteString("CL-LINK-")
+	for i, v := range raw {
+		if i == 4 {
+			b.WriteByte('-')
+		}
+		b.WriteByte(alphabet[int(v)%len(alphabet)])
+	}
+	return b.String(), nil
+}
+
+// NormalizeLinkCode normalizes user-entered Discord link codes (uppercase, whitespace removed).
+func NormalizeLinkCode(raw string) string {
+	cleaned := strings.TrimSpace(strings.ToUpper(raw))
+	return strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, cleaned)
+}
+
+// HashLinkCode hashes a normalized one-time Discord link code with SHA-256 hex.
+func HashLinkCode(code string) string {
+	sum := sha256.Sum256([]byte(NormalizeLinkCode(code)))
+	return hex.EncodeToString(sum[:])
 }
 
 // GenerateInviteCode generates an uppercase invite token formatted as CL-XXXX-XXXX-XXXX.

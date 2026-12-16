@@ -677,6 +677,7 @@
                     <tr>
                       <th scope="col" data-i18n="tbl.username">Username</th>
                       <th scope="col" data-i18n="tbl.character">Character</th>
+                      <th scope="col" data-i18n="tbl.discord">Discord</th>
                       <th scope="col" data-i18n="memDlg.roleLabel">Role</th>
                       <th scope="col" data-i18n="tbl.status">Status</th>
                       <th scope="col" data-i18n="tbl.lastLogin">Last Login</th>
@@ -1199,6 +1200,29 @@
 
       <hr class="divider">
 
+      <section id="profile-discord-section" class="stack" aria-labelledby="profile-discord-heading">
+        <div class="card-head">
+          <h2 id="profile-discord-heading" class="text-sm" data-i18n="profileDlg.discordSection">Discord Account Binding</h2>
+          <span id="prof-discord-status" class="badge" data-i18n="profileDlg.discordUnlinked">Not Linked</span>
+        </div>
+        <p id="prof-discord-detail" class="muted text-sm" data-i18n="profileDlg.discordDesc">Generate a one-time code and run /fc link in Discord so your bot commands attribute to your character.</p>
+        <div class="header-actions">
+          <button type="button" id="btn-gen-discord-code" class="btn btn-discord btn-sm" data-i18n="profileDlg.discordGenBtn">Generate Link Code</button>
+          <button type="button" id="btn-unlink-discord" class="btn btn-danger btn-sm" hidden data-i18n="profileDlg.discordUnlinkBtn">Unlink Discord</button>
+        </div>
+        <div id="prof-discord-code-box" class="banner banner-info" hidden>
+          <strong id="prof-discord-code-hint"></strong>
+          <div class="copy-row mt-2">
+            <code id="prof-discord-cmd"></code>
+            <button type="button" id="btn-copy-discord-cmd" class="btn btn-primary btn-sm" data-i18n="profileDlg.discordCopyCmd">Copy Command</button>
+          </div>
+          <span id="prof-discord-expiry" class="muted text-sm"></span>
+        </div>
+        <p id="profile-discord-error" class="form-error" hidden></p>
+      </section>
+
+      <hr class="divider">
+
       <form id="password-form" class="stack" novalidate>
         <h2 class="text-sm" data-i18n="profileDlg.passwordSection">Change Password</h2>
         <div class="field">
@@ -1239,6 +1263,13 @@
       <div class="field">
         <label for="edit-user-character" data-i18n="userDlg.characterLabel">In-Game Character Name</label>
         <input id="edit-user-character" type="text" maxlength="64" placeholder="e.g. Tataru Taru" data-i18n-placeholder="profileDlg.characterPlaceholder">
+      </div>
+      <div class="field">
+        <label for="edit-user-discord-id" data-i18n="userDlg.discordIdLabel">Discord User ID (optional)</label>
+        <div class="password-wrap">
+          <input id="edit-user-discord-id" type="text" inputmode="numeric" maxlength="20" pattern="([0-9]{17,20})?" autocomplete="off" placeholder="17–20 digit Discord ID" data-i18n-placeholder="userDlg.discordIdPlaceholder">
+          <button type="button" id="btn-edit-user-clear-discord" class="btn btn-ghost btn-sm pw-toggle" hidden data-i18n="userDlg.clearDiscord">Unlink</button>
+        </div>
       </div>
       <div class="field">
         <label for="edit-user-role" data-i18n="userDlg.roleLabel">Role</label>

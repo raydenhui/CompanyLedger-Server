@@ -29,19 +29,22 @@ const (
 	capLedgerWrite
 	capOfficerWrite
 	capAdminOnly
+	capDiscordBot
 )
 
 // AuthContext describes the authenticated caller on an incoming HTTP request.
 type AuthContext struct {
-	Authenticated bool
-	Subject       string
-	UserID        int64
-	Username      string
-	CharacterName string
-	Name          string
-	Role          string
-	AuthType      string
-	KeyScope      string
+	Authenticated   bool
+	Subject         string
+	UserID          int64
+	Username        string
+	CharacterName   string
+	DiscordUserID   string
+	DiscordUsername string
+	Name            string
+	Role            string
+	AuthType        string
+	KeyScope        string
 }
 
 func getAuth(r *http.Request) AuthContext {
@@ -94,18 +97,21 @@ func (s *Server) authenticateRequest(r *http.Request) (AuthContext, error) {
 		if err != nil || claims.TokenVersion != adminVer {
 			return AuthContext{}, nil
 		}
+		discordID, discordUser, _ := s.store.GetAdminDiscordBinding()
 		display := "Admin"
 		if charName != "" {
 			display = charName
 		}
 		return AuthContext{
-			Authenticated: true,
-			Subject:       "admin",
-			Username:      "admin",
-			CharacterName: charName,
-			Name:          display,
-			Role:          "admin",
-			AuthType:      "session",
+			Authenticated:   true,
+			Subject:         "admin",
+			Username:        "admin",
+			CharacterName:   charName,
+			DiscordUserID:   discordID,
+			DiscordUsername: discordUser,
+			Name:            display,
+			Role:            "admin",
+			AuthType:        "session",
 		}, nil
 	}
 
@@ -119,14 +125,16 @@ func (s *Server) authenticateRequest(r *http.Request) (AuthContext, error) {
 			display = u.CharacterName
 		}
 		return AuthContext{
-			Authenticated: true,
-			Subject:       claims.Subject,
-			UserID:        u.ID,
-			Username:      u.Username,
-			CharacterName: u.CharacterName,
-			Name:          display,
-			Role:          u.Role,
-			AuthType:      "session",
+			Authenticated:   true,
+			Subject:         claims.Subject,
+			UserID:          u.ID,
+			Username:        u.Username,
+			CharacterName:   u.CharacterName,
+			DiscordUserID:   u.DiscordUserID,
+			DiscordUsername: u.DiscordUsername,
+			Name:            display,
+			Role:            u.Role,
+			AuthType:        "session",
 		}, nil
 	}
 
@@ -135,6 +143,7 @@ func (s *Server) authenticateRequest(r *http.Request) (AuthContext, error) {
 			Authenticated: true,
 			Subject:       claims.Subject,
 			CharacterName: claims.Name,
+			DiscordUserID: strings.TrimPrefix(claims.Subject, "discord:"),
 			Name:          claims.Name,
 			Role:          claims.Role,
 			AuthType:      "session",
@@ -204,6 +213,14 @@ func (s *Server) require(capRequired capability, next http.HandlerFunc) http.Han
 				return
 			}
 			allowed = ctxAuth.AuthType == "session" && ctxAuth.Role == "admin"
+
+		case capDiscordBot:
+			if !ctxAuth.Authenticated {
+				writeError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			allowed = (ctxAuth.AuthType == "api_key" && ctxAuth.KeyScope == domain.ScopeDiscordBot) ||
+				(ctxAuth.AuthType == "session" && ctxAuth.Role == "admin")
 		}
 
 		if !allowed {
@@ -253,7 +270,7 @@ func (s *Server) checkCSRFAndContentType(r *http.Request) (int, string) {
 		isEmptySubmissionAction := strings.HasPrefix(p, "/api/v1/submissions/") &&
 			(strings.HasSuffix(p, "/approve") || strings.HasSuffix(p, "/reject")) &&
 			ct == "" && r.ContentLength <= 0
-		if p != "/api/v1/import/csv" && p != "/api/v1/auth/logout" && p != "/api/v1/invite-code/rotate" && !isEmptySubmissionAction {
+		if p != "/api/v1/import/csv" && p != "/api/v1/auth/logout" && p != "/api/v1/invite-code/rotate" && p != "/api/v1/auth/discord-link/code" && !isEmptySubmissionAction {
 			mediaType, _, err := mime.ParseMediaType(ct)
 			if err != nil || mediaType != "application/json" {
 				return http.StatusUnsupportedMediaType, "content-type application/json is required"
@@ -303,10 +320,11 @@ func (s *Server) securityMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Skip gzip on secret-bearing auth, API key, and invite routes to avoid BREACH side-channels.
+		// Skip gzip on secret-bearing auth, API key, Discord link code, and invite routes to avoid BREACH side-channels.
 		skipGzip := strings.HasPrefix(r.URL.Path, "/api/v1/auth/") ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/api-keys") ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/invite-code") ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/discord/link/") ||
 			!strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
 		if skipGzip {
 			next.ServeHTTP(w, r)

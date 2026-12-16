@@ -54,10 +54,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		CharacterName string `json:"character_name"`
-		Role          string `json:"role"`
-		IsActive      *bool  `json:"is_active"`
-		NewPassword   string `json:"new_password"`
+		CharacterName string  `json:"character_name"`
+		Role          string  `json:"role"`
+		IsActive      *bool   `json:"is_active"`
+		NewPassword   string  `json:"new_password"`
+		DiscordUserID *string `json:"discord_user_id"`
 	}
 	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
 		writeError(w, status, err.Error())
@@ -94,10 +95,35 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.DiscordUserID != nil {
+		cleanDiscordID, derr := domain.ValidateDiscordUserID(*req.DiscordUserID, false)
+		if derr != nil {
+			writeError(w, http.StatusBadRequest, derr.Error())
+			return
+		}
+		if cleanDiscordID != "" {
+			if owner, oerr := s.store.FindProfileByDiscordID(cleanDiscordID); oerr == nil && owner != nil && owner.UserID != id {
+				writeError(w, http.StatusConflict, "discord account is already linked to another user")
+				return
+			}
+		}
+	}
+
 	updated, err := s.store.AdminUpdateUser(id, req.CharacterName, req.Role, active, newHash, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if req.DiscordUserID != nil {
+		updated, err = s.store.SetUserDiscordBinding(id, *req.DiscordUserID, "", s.now())
+		if err != nil {
+			if errors.Is(err, db.ErrConflict) {
+				writeError(w, http.StatusConflict, "discord account is already linked to another user")
+				return
+			}
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, updated)
 }

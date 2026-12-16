@@ -16,6 +16,7 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 	ErrConflict = errors.New("conflict")
+	ErrExpired  = errors.New("expired")
 )
 
 // EnsureSessionSecret loads or generates a persistent HMAC signing secret.

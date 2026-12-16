@@ -19,8 +19,9 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 ## Authentication, Player Accounts & API Keys
 
 - `GET /api/v1/auth/me` — current session state (`authenticated`, `setup_required`, `role`, `user`,
-  `user_id`, `username`, `character_name`, `fc_name`, `world`, `discord_oauth_enabled`,
-  `public_readonly`, `registration_enabled`, `server_time`, `server_time_unix`, `server_tz`).
+  `user_id`, `username`, `character_name`, `discord_user_id`, `discord_username`, `fc_name`, `world`,
+  `discord_oauth_enabled`, `public_readonly`, `registration_enabled`, `server_time`,
+  `server_time_unix`, `server_tz`).
 - `POST /api/v1/auth/setup` — first-run admin password + FC name setup (returns `409 Conflict` once initialized).
 - `POST /api/v1/auth/login` — authenticates the built-in `admin` (empty or `admin` username) or any
   registered player/officer account (`username` + `password`).
@@ -29,12 +30,16 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 - `PUT /api/v1/auth/profile` (signed-in session) — updates own `username` and bound `character_name`.
 - `POST /api/v1/auth/password` (signed-in session) — verifies `current_password`, sets
   `new_password`, and rotates the session token version to invalidate older cookies.
-- `GET /api/v1/auth/discord/login` & `GET /api/v1/auth/discord/callback` — Discord OAuth2 login flow.
+- `POST /api/v1/auth/discord-link/code` (signed-in local session) — generates a 10-minute one-time
+  code (`CL-LINK-XXXX-XXXX`, stored hashed in SQLite) to bind the user's Discord account via `/fc link`.
+- `DELETE /api/v1/auth/discord-link` (signed-in local session) — unbinds the current user's Discord account.
+- `GET /api/v1/auth/discord/login` & `GET /api/v1/auth/discord/callback` — Discord OAuth2 login flow
+  (prioritizes accounts bound via `admin_discord_user_id` or `users.discord_user_id` before roster fallback).
 - `POST /api/v1/auth/logout` — clear session cookie.
 - `GET /api/v1/settings` & `PUT /api/v1/settings` (admin only) — configure FC name, home world,
   overdue daily interest rate, and public read-only toggle.
 - `GET /api/v1/users`, `POST /api/v1/users`, `PUT /api/v1/users/{id}`, `DELETE /api/v1/users/{id}`
-  (admin only) — list, create, update role/character/active state/password, and delete player accounts.
+  (admin only) — list, create, update role/character/`discord_user_id`/active state/password, and delete player accounts.
 - `GET /api/v1/invite-code`, `POST /api/v1/invite-code/rotate`, `DELETE /api/v1/invite-code`
   (admin only) — view, rotate, or disable the player registration invite code.
 - `GET /api/v1/api-keys`, `POST /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}` (admin only) —
@@ -42,6 +47,18 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
   on creation.
 - `GET /api/v1/webhooks`, `POST /api/v1/webhooks`, `DELETE /api/v1/webhooks/{id}` (admin only) —
   manage outbound Discord webhooks (HTTPS Discord URLs only; masked URLs in responses).
+
+## Discord Bot Profile Binding (`discord_bot` API Key or Admin)
+
+- `POST /api/v1/discord/link/claim` — validates a one-time link code (`code`, `discord_user_id`,
+  `discord_username`) and binds the Discord user uniquely to the owning profile (`409 Conflict` if
+  already linked to a different profile).
+- `DELETE /api/v1/discord/links/{discord_user_id}` — unbinds a Discord user ID from its linked profile.
+- `GET /api/v1/discord/users/{discord_user_id}` — returns the bound profile (`username`,
+  `character_name`, `role`, `is_active`) and live `CharacterSelfSummary` (deposits, loans, pending submissions).
+- `POST /api/v1/discord/submissions` — submits a pending ledger proposal on behalf of an active
+  bound Discord user when `enable_submissions` is enabled (`created_by` / `member_name` automatically
+  default to the bound character name).
 
 ## Overview & Personal Summary
 

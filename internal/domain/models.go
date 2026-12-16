@@ -42,16 +42,40 @@ type SettingsUpdateRequest struct {
 
 // User represents an authenticated Web UI account bound to an optional in-game character.
 type User struct {
-	ID             int64  `json:"id"`
-	Username       string `json:"username"`
-	PasswordHash   string `json:"-"`
-	CharacterName  string `json:"character_name"`
-	Role           string `json:"role"`
-	IsActive       bool   `json:"is_active"`
-	SessionVersion int    `json:"-"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
-	LastLoginAt    string `json:"last_login_at,omitempty"`
+	ID              int64  `json:"id"`
+	Username        string `json:"username"`
+	PasswordHash    string `json:"-"`
+	CharacterName   string `json:"character_name"`
+	DiscordUserID   string `json:"discord_user_id,omitempty"`
+	DiscordUsername string `json:"discord_username,omitempty"`
+	Role            string `json:"role"`
+	IsActive        bool   `json:"is_active"`
+	SessionVersion  int    `json:"-"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+	LastLoginAt     string `json:"last_login_at,omitempty"`
+}
+
+// DiscordLinkCodeResponse returns a generated one-time code to claim inside Discord.
+type DiscordLinkCodeResponse struct {
+	Code             string `json:"code"`
+	ExpiresAt        string `json:"expires_at"`
+	ExpiresInSeconds int    `json:"expires_in_seconds"`
+	Command          string `json:"command"`
+}
+
+// DiscordProfileResponse describes a server profile bound to a Discord account.
+type DiscordProfileResponse struct {
+	Bound           bool                  `json:"bound"`
+	Subject         string                `json:"subject"`
+	UserID          int64                 `json:"user_id,omitempty"`
+	Username        string                `json:"username"`
+	CharacterName   string                `json:"character_name"`
+	Role            string                `json:"role"`
+	IsActive        bool                  `json:"is_active"`
+	DiscordUserID   string                `json:"discord_user_id,omitempty"`
+	DiscordUsername string                `json:"discord_username,omitempty"`
+	Summary         *CharacterSelfSummary `json:"summary,omitempty"`
 }
 
 // Member represents a Free Company member in the ledger roster.
@@ -97,6 +121,7 @@ type TransactionCreateRequest struct {
 	NoInterestDays int    `json:"no_interest_days,omitempty"`
 	Details        string `json:"details,omitempty"`
 	Source         string `json:"source,omitempty"`
+	CreatedBy      string `json:"created_by,omitempty"`
 	DeltaID        *int64 `json:"delta_id,omitempty"`
 }
 
