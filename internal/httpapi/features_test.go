@@ -351,6 +351,7 @@ func TestFeatures_MemberWithdrawalAndOverdraftProtection(t *testing.T) {
 	srv, _ := newTestServer(t)
 	h := srv.Handler()
 	adminCookies := setupAdminCookie(t, h)
+	doReq(t, h, http.MethodPut, "/api/v1/settings", map[string]any{"preset": "coop_bank", "apply_preset": true}, adminCookies, "")
 
 	// Setup player account bound to Tataru Taru
 	invRec := doReq(t, h, http.MethodPost, "/api/v1/invite-code/rotate", nil, adminCookies, "")
@@ -454,6 +455,7 @@ func TestFeatures_WithdrawalGuardsDeleteImportAndImpersonation(t *testing.T) {
 	srv, _ := newTestServer(t)
 	h := srv.Handler()
 	adminCookies := setupAdminCookie(t, h)
+	doReq(t, h, http.MethodPut, "/api/v1/settings", map[string]any{"preset": "coop_bank", "apply_preset": true}, adminCookies, "")
 
 	// Setup player account bound to Tataru Taru and another member Krile Baldesion
 	invRec := doReq(t, h, http.MethodPost, "/api/v1/invite-code/rotate", nil, adminCookies, "")

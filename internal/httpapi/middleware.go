@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raydenhui/CompanyLedger-Server/internal/db"
 	"github.com/raydenhui/CompanyLedger-Server/internal/domain"
 )
 
@@ -45,6 +46,8 @@ type AuthContext struct {
 	Role            string
 	AuthType        string
 	KeyScope        string
+	KeyFCID         int64
+	ActiveFCID      int64
 }
 
 func getAuth(r *http.Request) AuthContext {
@@ -52,6 +55,58 @@ func getAuth(r *http.Request) AuthContext {
 		return v
 	}
 	return AuthContext{}
+}
+
+func (s *Server) fcStore(r *http.Request) *db.Store {
+	return s.store.ForFC(getAuth(r).ActiveFCID)
+}
+
+func isRestrictedViewer(authCtx AuthContext) bool {
+	if !authCtx.Authenticated {
+		return true
+	}
+	return authCtx.AuthType == "session" && authCtx.Role == "member"
+}
+
+func (s *Server) resolveRequestedFC(r *http.Request, authCtx AuthContext) (int64, domain.FCSettings, int, string) {
+	gameID := strings.TrimSpace(r.Header.Get("X-FC-Game-ID"))
+	rawSel := strings.TrimSpace(r.Header.Get("X-FC-ID"))
+	if rawSel == "" {
+		rawSel = strings.TrimSpace(r.URL.Query().Get("fc_id"))
+	}
+
+	if authCtx.AuthType == "api_key" && authCtx.KeyFCID > 0 {
+		if rawSel != "" || gameID != "" {
+			resolved, err := s.store.ResolveFCID(rawSel, gameID)
+			if err != nil {
+				if errors.Is(err, db.ErrNotFound) {
+					return 0, domain.FCSettings{}, http.StatusForbidden, "api key is scoped to a different free company"
+				}
+				return 0, domain.FCSettings{}, http.StatusInternalServerError, "failed to resolve free company"
+			}
+			if resolved != authCtx.KeyFCID {
+				return 0, domain.FCSettings{}, http.StatusForbidden, "api key is scoped to a different free company"
+			}
+		}
+		settings, err := s.store.GetFCByID(authCtx.KeyFCID)
+		if err != nil {
+			return 0, domain.FCSettings{}, http.StatusForbidden, "api key free company workspace no longer exists"
+		}
+		return settings.ID, settings, 0, ""
+	}
+
+	fcID, err := s.store.ResolveFCID(rawSel, gameID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return 0, domain.FCSettings{}, http.StatusNotFound, "free company workspace not found"
+		}
+		return 0, domain.FCSettings{}, http.StatusInternalServerError, "failed to resolve free company"
+	}
+	settings, err := s.store.GetFCByID(fcID)
+	if err != nil {
+		return 0, domain.FCSettings{}, http.StatusNotFound, "free company workspace not found"
+	}
+	return settings.ID, settings, 0, ""
 }
 
 func (s *Server) authenticateRequest(r *http.Request) (AuthContext, error) {
@@ -79,6 +134,7 @@ func (s *Server) authenticateRequest(r *http.Request) (AuthContext, error) {
 			Role:          role,
 			AuthType:      "api_key",
 			KeyScope:      rec.Scope,
+			KeyFCID:       rec.FCID,
 		}, nil
 	}
 
@@ -161,16 +217,22 @@ func (s *Server) require(capRequired capability, next http.HandlerFunc) http.Han
 			return
 		}
 
+		fcID, settings, resCode, resMsg := s.resolveRequestedFC(r, ctxAuth)
+		if resCode != 0 {
+			if capRequired == capRead && !ctxAuth.Authenticated {
+				writeError(w, http.StatusUnauthorized, "authentication required")
+				return
+			}
+			writeError(w, resCode, resMsg)
+			return
+		}
+		ctxAuth.ActiveFCID = fcID
+
 		allowed := false
 		switch capRequired {
 		case capRead:
-			if ctxAuth.Authenticated {
+			if ctxAuth.Authenticated || settings.PublicReadOnly {
 				allowed = true
-			} else {
-				settings, serr := s.store.GetSettings()
-				if serr == nil && settings.PublicReadOnly {
-					allowed = true
-				}
 			}
 			if !allowed {
 				writeError(w, http.StatusUnauthorized, "authentication required")

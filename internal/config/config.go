@@ -58,7 +58,7 @@ func LoadFromEnv() Config {
 		DiscordClientSec: strings.TrimSpace(os.Getenv("DISCORD_CLIENT_SECRET")),
 		DiscordAdminIDs:  adminIDs,
 		PublicReadOnly:   pub,
-		Version:          "0.1.0",
+		Version:          "1.0.0",
 	}
 }
 

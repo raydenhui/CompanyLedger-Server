@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>CompanyLedger-Server</Name>
+  <Repository>ghcr.io/raydenhui/companyledger-server:latest</Repository>
+  <Registry>https://ghcr.io/raydenhui/companyledger-server</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/raydenhui/CompanyLedger-Server/issues</Support>
+  <Project>https://github.com/raydenhui/CompanyLedger-Server</Project>
+  <Overview>Lightweight self-hosted FFXIV Free Company treasury, chest audit, and submersible fleet server with embedded SQLite and Web UI.</Overview>
+  <Category>GameServers: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]</WebUI>
+  <Config Name="Web UI Port" Target="8080" Default="8080" Mode="tcp" Description="HTTP port for the CompanyLedger Web UI and API." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data Directory" Target="/data" Default="/mnt/user/appdata/companyledger" Mode="rw" Description="Persistent SQLite database storage." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/companyledger</Config>
+  <Config Name="FC Name" Target="FC_NAME" Default="Free Company" Mode="" Description="Initial Free Company name on fresh install." Type="Variable" Display="always" Required="false" Mask="false">Free Company</Config>
+  <Config Name="Base URL" Target="BASE_URL" Default="" Mode="" Description="Public HTTPS URL (required for Discord OAuth2)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Discord Client ID" Target="DISCORD_CLIENT_ID" Default="" Mode="" Description="Optional Discord OAuth2 application client ID." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Discord Client Secret" Target="DISCORD_CLIENT_SECRET" Default="" Mode="" Description="Optional Discord OAuth2 client secret." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+</Container>

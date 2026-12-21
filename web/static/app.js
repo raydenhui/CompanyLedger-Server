@@ -17,6 +17,10 @@
 
   const state = {
     me: null,
+    activeFcId: parseInt(localStorage.getItem("cl_fc_id") || "0", 10) || 0,
+    fcs: [],
+    categories: [],
+    funds: [],
     view: "overview",
     treasuryTab: "ledger",
     settingsTab: "general",
@@ -195,9 +199,11 @@
   }
 
   async function api(path, opts = {}) {
+    const fcHeaders = state.activeFcId > 0 ? { "X-FC-ID": String(state.activeFcId) } : {};
     const res = await fetch(path, {
       credentials: "same-origin",
       headers: {
+        ...fcHeaders,
         ...(opts.body && !(opts.body instanceof FormData) && typeof opts.body !== "string"
           ? { "Content-Type": "application/json" }
           : {}),
@@ -258,11 +264,34 @@
   }
 
   function activeModules() {
-    return state.overview?.modules || {
+    return state.overview?.modules || state.me?.modules || {
+      member_banking: false,
+      withdrawals: false,
+      member_shares: false,
       submarines: true,
       submissions: true,
       watchlist: true,
+      chest_audits: true,
+      balance_chart: true,
+      expense_chart: true,
+      workshop_roi: false,
+      member_direct_submit: true,
     };
+  }
+
+  function isOfficersOnlyRestricted() {
+    const privacy = state.overview?.privacy_mode || state.me?.privacy_mode || "open";
+    return privacy === "officers_only" && !isWriter();
+  }
+
+  function activePresetLabel(preset) {
+    const map = {
+      simple_treasury: "preset.simple.title",
+      workshop_focus: "preset.workshop.title",
+      coop_bank: "preset.coop.title",
+      custom: "preset.custom.title",
+    };
+    return t(map[preset] || "preset.custom.title");
   }
 
   function setDrawerOpen(open, restoreFocus = false) {
@@ -332,6 +361,7 @@
     const writer = isWriter();
     const admin = isAdmin();
     const mods = activeModules();
+    const restricted = isOfficersOnlyRestricted();
 
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.hidden = !admin;
@@ -343,7 +373,7 @@
       el.hidden = !isAuth;
     });
     document.querySelectorAll(".member-submit-only").forEach((el) => {
-      el.hidden = !(isAuth && !writer && mods.submissions);
+      el.hidden = !(isAuth && !writer && mods.submissions && mods.member_direct_submit);
     });
     document.querySelectorAll(".subs-mod-only").forEach((el) => {
       el.hidden = !mods.submarines;
@@ -357,10 +387,39 @@
     document.querySelectorAll(".workshop-nav-only").forEach((el) => {
       el.hidden = !(mods.submarines || mods.watchlist);
     });
+    document.querySelectorAll(".banking-mod-only").forEach((el) => {
+      el.hidden = !mods.member_banking;
+    });
+    document.querySelectorAll(".withdrawals-mod-only").forEach((el) => {
+      el.hidden = !(mods.member_banking && mods.withdrawals);
+    });
+    document.querySelectorAll(".shares-mod-only").forEach((el) => {
+      el.hidden = !(mods.member_banking && mods.member_shares);
+    });
+    document.querySelectorAll(".audits-mod-only").forEach((el) => {
+      el.hidden = !mods.chest_audits;
+    });
+    document.querySelectorAll(".bal-chart-only").forEach((el) => {
+      el.hidden = !mods.balance_chart;
+    });
+    document.querySelectorAll(".exp-chart-only").forEach((el) => {
+      el.hidden = !mods.expense_chart;
+    });
+    document.querySelectorAll(".roi-mod-only").forEach((el) => {
+      el.hidden = !mods.workshop_roi;
+    });
+    document.querySelectorAll(".treasury-nav-only").forEach((el) => {
+      el.hidden = restricted;
+    });
+    document.querySelectorAll(".members-nav-only").forEach((el) => {
+      el.hidden = restricted;
+    });
 
     if (state.view === "settings" && !admin) state.view = "overview";
     if (state.view === "workshop" && !(mods.submarines || mods.watchlist)) state.view = "overview";
+    if ((state.view === "treasury" || state.view === "members") && restricted) state.view = "overview";
     if (!mods.submissions && state.treasuryTab === "submissions") state.treasuryTab = "ledger";
+    if (!mods.chest_audits && state.treasuryTab === "checks") state.treasuryTab = "ledger";
     switchTab("treasury-tablist", "t-panel-", "data-treasury-tab", state.treasuryTab, "treasuryTab");
     switchTab("settings-tablist", "s-panel-", "data-settings-tab", state.settingsTab, "settingsTab");
   }
@@ -384,11 +443,15 @@
     $("auth-tabs").hidden = Boolean(me.setup_required) || !me.registration_enabled;
     $("tab-register").hidden = !me.registration_enabled;
     $("discord-login-btn").hidden = !me.discord_oauth_enabled;
+    $("discord-login-divider").hidden = !me.discord_oauth_enabled;
+    const inviteParam = new URLSearchParams(window.location.search).get("invite") || "";
+    $("discord-login-btn").href = inviteParam
+      ? `/api/v1/auth/discord/login?invite=${encodeURIComponent(inviteParam.trim())}`
+      : "/api/v1/auth/discord/login";
     if (me.setup_required) {
       $("login-form").hidden = true;
       $("register-form").hidden = true;
     } else {
-      const inviteParam = new URLSearchParams(window.location.search).get("invite") || "";
       if (inviteParam && me.registration_enabled) {
         $("reg-invite").value = inviteParam.trim();
         setAuthTab("register");
@@ -454,6 +517,37 @@
     });
   }
 
+  function renderFCSwitcher() {
+    const wrap = $("fc-switcher-wrap");
+    const sel = $("fc-switcher");
+    if (!wrap || !sel) return;
+    const fcs = state.fcs || [];
+    wrap.hidden = fcs.length <= 1;
+    if (fcs.length === 0) return;
+    sel.replaceChildren();
+    fcs.forEach((fc) => {
+      const opt = document.createElement("option");
+      opt.value = String(fc.id);
+      opt.textContent = fc.world ? `${fc.fc_name} (${fc.world})` : fc.fc_name;
+      if (fc.id === state.activeFcId) opt.selected = true;
+      sel.append(opt);
+    });
+  }
+
+  function updateCategorySuggestions() {
+    const dl = $("category-suggestions");
+    if (!dl) return;
+    const kind = $("tx-kind")?.value || "";
+    const cats = (state.categories || []).filter((c) => !c.is_archived && (!kind || c.kind === kind));
+    if (cats.length === 0) return;
+    dl.replaceChildren();
+    cats.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.name;
+      dl.append(opt);
+    });
+  }
+
   async function bootstrap() {
     i18n.init();
     setupFormAccessibility();
@@ -462,6 +556,12 @@
     document.title = t("meta.authTitle", { subtitle: t("auth.subtitle") });
     try {
       state.me = await api("/api/v1/auth/me");
+      if (state.me?.active_fc_id > 0) {
+        state.activeFcId = state.me.active_fc_id;
+        localStorage.setItem("cl_fc_id", String(state.activeFcId));
+      }
+      state.fcs = state.me?.fcs || [];
+      state.categories = state.me?.categories || [];
       syncClockOffset(state.me.server_time_unix);
     } catch (err) {
       toast(t("toast.connectError", { err: err.message }), "error");
@@ -476,6 +576,7 @@
 
     $("auth-screen").hidden = true;
     $("app-shell").hidden = false;
+    renderFCSwitcher();
     applyVisibility();
     updateShellChrome();
     await refreshAll();
@@ -483,24 +584,41 @@
 
   async function refreshAll() {
     try {
-      const modsPromise = Promise.all([
-        api("/api/v1/overview"),
-        api("/api/v1/transactions?limit=500"),
-        api("/api/v1/members"),
-        api("/api/v1/audits?limit=50"),
-        api("/api/v1/chest/deltas?limit=50"),
-        api("/api/v1/submarines"),
-        api("/api/v1/resources"),
-      ]);
-      const [overview, txResp, memResp, auditResp, deltaResp, subResp, resResp] = await modsPromise;
+      const overview = await api("/api/v1/overview");
       state.overview = overview;
-      state.transactions = txResp.items || [];
-      state.members = memResp;
-      state.audits = auditResp.items || [];
-      state.deltas = deltaResp.items || [];
+      const restricted = Boolean(overview.redacted);
+
+      const [fcsResp, catsResp, fundsResp, subResp, resResp] = await Promise.all([
+        api("/api/v1/fcs").catch(() => ({ items: state.fcs })),
+        api("/api/v1/categories").catch(() => ({ items: [] })),
+        api("/api/v1/funds").catch(() => ({ items: [] })),
+        api("/api/v1/submarines").catch(() => null),
+        api("/api/v1/resources").catch(() => ({ items: [] })),
+      ]);
+      state.fcs = fcsResp?.items || state.fcs || [];
+      state.categories = catsResp?.items || [];
+      state.funds = fundsResp?.items || [];
       state.submarines = subResp;
-      state.resources = resResp.items || [];
+      state.resources = resResp?.items || [];
       syncClockOffset(subResp?.server_time_unix);
+
+      if (!restricted) {
+        const [txResp, memResp, auditResp, deltaResp] = await Promise.all([
+          api("/api/v1/transactions?limit=500"),
+          api("/api/v1/members"),
+          api("/api/v1/audits?limit=50"),
+          api("/api/v1/chest/deltas?limit=50"),
+        ]);
+        state.transactions = txResp.items || [];
+        state.members = memResp;
+        state.audits = auditResp.items || [];
+        state.deltas = deltaResp.items || [];
+      } else {
+        state.transactions = [];
+        state.members = { total: {}, members: [] };
+        state.audits = [];
+        state.deltas = [];
+      }
 
       if (state.me?.authenticated) {
         const [mySum, submResp] = await Promise.all([
@@ -537,9 +655,11 @@
         state.inviteEnabled = false;
       }
 
+      renderFCSwitcher();
       applyVisibility();
       updateShellChrome();
       updateMemberSuggestions();
+      updateCategorySuggestions();
       renderAll();
     } catch (err) {
       toast(err.message, "error");
@@ -588,58 +708,74 @@
     const ov = state.overview;
     if (!ov) return;
     const mods = activeModules();
+    const redacted = Boolean(ov.redacted);
 
-    $("hero-chest-gil").textContent = fmtGil(ov.chest_balance_gil);
-    const recon = $("hero-recon-badge");
-    recon.textContent = ov.reconciliation_ok ? t("dash.recon.ok") : t("dash.recon.mismatch");
-    recon.className = `badge ${ov.reconciliation_ok ? "badge-ok" : "badge-bad"}`;
-    $("hero-last-entry").textContent = ov.last_transaction_date
-      ? t("dash.kpi.lastEntry", { date: ov.last_transaction_date })
-      : t("dash.kpi.noEntries");
+    $("privacy-redacted-banner").hidden = !redacted;
+    $("overview-hero-band").hidden = redacted;
+    $("overview-charts-row").hidden = redacted || (!mods.balance_chart && !mods.expense_chart);
+    $("overview-recent-card").hidden = redacted;
 
-    const strip = $("overview-stats");
-    strip.replaceChildren(
-      buildStatCell(t("dash.kpi.totalAssets"), fmtGil(ov.total_assets_gil), t("dash.kpi.totalAssetsNote")),
-      buildStatCell(
-        t("dash.kpi.memberDeposits"),
-        fmtGil(ov.member_deposits_gil),
-        t("dash.kpi.contributingMembers", { count: ov.contributing_members })
-      ),
-      buildStatCell(
-        t("dash.recon.netOp", { val: "" }).replace(/:\s*$/, ""),
-        fmtSignedGil(ov.net_operating_gil),
-        `${fmtGil(ov.operating_income_gil)} / -${fmtGil(ov.operating_expense_gil)}`
-      ),
-      buildStatCell(
-        t("subs.net"),
-        fmtSignedGil(ov.sub_net_gil),
-        t("dash.recon.housingSub", { val: fmtSignedGil(ov.housing_sub_net_gil) })
-      )
-    );
+    if (!redacted) {
+      $("hero-chest-gil").textContent = fmtGil(ov.chest_balance_gil);
+      const recon = $("hero-recon-badge");
+      recon.textContent = ov.reconciliation_ok ? t("dash.recon.ok") : t("dash.recon.mismatch");
+      recon.className = `badge ${ov.reconciliation_ok ? "badge-ok" : "badge-bad"}`;
+      $("hero-last-entry").textContent = ov.last_transaction_date
+        ? t("dash.kpi.lastEntry", { date: ov.last_transaction_date })
+        : t("dash.kpi.noEntries");
 
-    window.CompanyLedgerCharts.renderBalanceChart($("chart-balance"), ov.balance_history || []);
-    window.CompanyLedgerCharts.renderExpenseChart($("chart-expenses"), ov.expense_breakdown || []);
+      const strip = $("overview-stats");
+      const depositLabel = mods.member_banking ? t("dash.kpi.memberDeposits") : t("dash.kpi.donations");
+      const cells = [
+        buildStatCell(t("dash.kpi.totalAssets"), fmtGil(ov.total_assets_gil), t("dash.kpi.totalAssetsNote")),
+        buildStatCell(
+          depositLabel,
+          fmtGil(ov.member_deposits_gil),
+          t("dash.kpi.contributingMembers", { count: ov.contributing_members })
+        ),
+        buildStatCell(
+          t("dash.recon.netOp", { val: "" }).replace(/:\s*$/, ""),
+          fmtSignedGil(ov.net_operating_gil),
+          `${fmtGil(ov.operating_income_gil)} / -${fmtGil(ov.operating_expense_gil)}`
+        ),
+      ];
+      if (mods.workshop_roi && mods.submarines) {
+        cells.push(buildStatCell(
+          t("subs.net"),
+          fmtSignedGil(ov.sub_net_gil),
+          t("subs.revenueNote", { count: state.submarines?.roi?.income_entries || 0 })
+        ));
+      }
+      strip.replaceChildren(...cells);
 
-    // Recent transactions
-    const tbody = $("dashboard-recent-body");
-    tbody.replaceChildren();
-    state.transactions.slice(0, 8).forEach((tx) => {
-      const tr = document.createElement("tr");
-      const flowCell = td(
-        fmtSignedGil(tx.chest_flow_gil),
-        `num ${tx.chest_flow_gil >= 0 ? "text-pos" : "text-neg"}`
-      );
-      tr.append(
-        td(tx.tx_date),
-        td(tKind(tx.kind)),
-        td(tCategory(tx.category)),
-        td(tx.member_name || "-"),
-        flowCell,
-        td(fmtGil(tx.chest_balance_gil), "num"),
-        td(tx.details || "-")
-      );
-      tbody.append(tr);
-    });
+      if (mods.balance_chart) {
+        window.CompanyLedgerCharts.renderBalanceChart($("chart-balance"), ov.balance_history || []);
+      }
+      if (mods.expense_chart) {
+        window.CompanyLedgerCharts.renderExpenseChart($("chart-expenses"), ov.expense_breakdown || []);
+      }
+
+      // Recent transactions
+      const tbody = $("dashboard-recent-body");
+      tbody.replaceChildren();
+      state.transactions.slice(0, 8).forEach((tx) => {
+        const tr = document.createElement("tr");
+        const flowCell = td(
+          fmtSignedGil(tx.chest_flow_gil),
+          `num ${tx.chest_flow_gil >= 0 ? "text-pos" : "text-neg"}`
+        );
+        tr.append(
+          td(tx.tx_date),
+          td(tKind(tx.kind)),
+          td(tCategory(tx.category)),
+          td(tx.member_name || "-"),
+          flowCell,
+          td(fmtGil(tx.chest_balance_gil), "num"),
+          td(tx.details || "-")
+        );
+        tbody.append(tr);
+      });
+    }
 
     // My Character rail card
     const myCard = $("my-character-card");
@@ -652,13 +788,16 @@
       if (ms.member) {
         const grid = document.createElement("div");
         grid.className = "stat-strip";
-        const depNote = `${ms.member.share_percent.toFixed(1)}%`;
-        grid.append(
-          buildStatCell(t("dash.myChar.deposits"), fmtGil(ms.member.total_deposit_gil), depNote),
-          buildStatCell(t("tbl.withdrawn"), fmtGil(ms.member.total_withdrawn_gil || 0), `${ms.member.withdrawal_count || 0}x`)
-        );
+        const depLabel = mods.member_banking ? t("dash.myChar.deposits") : t("dash.kpi.donations");
+        const depNote = mods.member_shares ? `${ms.member.share_percent.toFixed(1)}%` : `${ms.member.deposit_count || 0}x`;
+        grid.append(buildStatCell(depLabel, fmtGil(ms.member.total_deposit_gil), depNote));
+        if (mods.withdrawals && mods.member_banking) {
+          grid.append(
+            buildStatCell(t("tbl.withdrawn"), fmtGil(ms.member.total_withdrawn_gil || 0), `${ms.member.withdrawal_count || 0}x`)
+          );
+        }
         myBody.append(grid);
-        if (ms.member.total_deposit_gil > 0 && (isWriter() || mods.submissions)) {
+        if (mods.member_banking && mods.withdrawals && ms.member.total_deposit_gil > 0 && (isWriter() || (mods.submissions && mods.member_direct_submit))) {
           const actRow = document.createElement("div");
           actRow.className = "action-row";
           actRow.append(
@@ -681,9 +820,50 @@
       myCard.hidden = true;
     }
 
-    // Savings Goal card
+    // Dynamic Budget Funds cards
+    const fundsCard = $("budget-funds-card");
+    const fundsList = $("budget-funds-list");
+    const funds = ov.budget_funds || [];
+    if (funds.length > 0) {
+      fundsCard.hidden = false;
+      fundsList.replaceChildren();
+      funds.forEach((f) => {
+        const item = document.createElement("div");
+        item.className = "fund-item";
+        const head = document.createElement("div");
+        head.className = "fund-head";
+        const title = document.createElement("strong");
+        title.className = "text-sm";
+        title.textContent = f.name;
+        const pctVal = Math.max(0, Math.min(100, f.progress_percent || 0));
+        head.append(title, badge(f.target_gil > 0 ? `${pctVal.toFixed(1)}%` : fmtGil(f.current_gil), pctVal >= 100 ? "badge-ok" : "badge-info"));
+        item.append(head);
+        if (f.target_gil > 0) {
+          const track = document.createElement("div");
+          track.className = "meter-track";
+          const fill = document.createElement("div");
+          fill.className = `meter-fill${pctVal >= 100 ? " is-complete" : ""}`;
+          fill.style.inlineSize = `${pctVal.toFixed(1)}%`;
+          track.append(fill);
+          item.append(track);
+        }
+        if (!redacted) {
+          const note = document.createElement("p");
+          note.className = "muted text-sm";
+          note.textContent = f.target_gil > 0
+            ? `${fmtGil(f.current_gil)} / ${fmtGil(f.target_gil)}`
+            : fmtGil(f.current_gil);
+          item.append(note);
+        }
+        fundsList.append(item);
+      });
+    } else {
+      fundsCard.hidden = true;
+    }
+
+    // Savings Goal card (fallback when no custom budget funds configured)
     const goalCard = $("savings-goal-card");
-    if (ov.savings_goal_gil > 0) {
+    if (funds.length === 0 && ov.savings_goal_gil > 0 && !redacted) {
       goalCard.hidden = false;
       $("goal-card-title").textContent = ov.savings_goal_name || t("dash.goal.title");
       const rawPct = (ov.chest_balance_gil / ov.savings_goal_gil) * 100;
@@ -1217,11 +1397,22 @@
   function renderMembers() {
     if (!state.members) return;
     const writer = isWriter();
+    const mods = activeModules();
+    const showWithdrawals = Boolean(mods.member_banking && mods.withdrawals);
+    const showShares = Boolean(mods.member_banking && mods.member_shares);
+    const depCol = $("members-col-deposit");
+    if (depCol) depCol.textContent = mods.member_banking ? t("tbl.totalDeposit") : t("dash.kpi.donations");
+
     const tbody = $("members-body");
     tbody.replaceChildren();
     state.members.members.forEach((m) => {
       const tr = document.createElement("tr");
+      const wdTd = td(fmtGil(m.total_withdrawn_gil || 0), "num withdrawals-mod-only");
+      wdTd.hidden = !showWithdrawals;
+
       const shareTd = document.createElement("td");
+      shareTd.className = "shares-mod-only";
+      shareTd.hidden = !showShares;
       const wrap = document.createElement("div");
       wrap.className = "share-bar-wrap";
       const bar = document.createElement("div");
@@ -1243,7 +1434,7 @@
         const row = document.createElement("div");
         row.className = "action-row";
         row.append(makeBtn(t("common.edit"), "btn btn-ghost btn-sm", () => openMemberModal(m)));
-        if (m.total_deposit_gil > 0) {
+        if (showWithdrawals && m.total_deposit_gil > 0) {
           row.append(makeBtn(t("members.withdrawBtn"), "btn btn-secondary btn-sm", () => openMemberWithdrawModal(m.name, false)));
         }
         if (m.id > 0) {
@@ -1265,7 +1456,7 @@
       tr.append(
         td(m.name),
         td(fmtGil(m.total_deposit_gil), "num"),
-        td(fmtGil(m.total_withdrawn_gil || 0), "num"),
+        wdTd,
         shareTd,
         actTd
       );
@@ -1289,16 +1480,135 @@
   function renderSettings() {
     if (!isAdmin() || !state.settings) return;
     const s = state.settings;
+    $("set-preset-badge").textContent = activePresetLabel(s.preset);
+    document.querySelectorAll("[data-apply-preset]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.applyPreset === s.preset);
+    });
     $("set-fc-name").value = s.fc_name || "";
     $("set-world").value = s.world || "";
+    $("set-fc-game-id").value = s.fc_game_id || "";
     $("set-goal-name").value = s.savings_goal_name || "";
     $("set-goal-gil").value = s.savings_goal_gil > 0 ? String(s.savings_goal_gil) : "";
     $("set-low-mrm").value = String(s.low_mrm_threshold ?? 200);
-    $("set-low-cer").value = String(s.low_ceruleum_threshold ?? 100);
+    $("set-low-cer").value = String(s.low_ceruleum_threshold ?? 200);
+    $("set-privacy-mode").value = s.privacy_mode || "open";
+    $("set-delta-mode").value = s.delta_auto_audit_mode || "record_only";
+    $("set-mod-banking").checked = Boolean(s.enable_member_banking);
+    $("set-mod-withdrawals").checked = Boolean(s.enable_withdrawals);
+    $("set-mod-shares").checked = Boolean(s.enable_member_shares);
     $("set-mod-subs").checked = Boolean(s.enable_submarines);
+    $("set-mod-roi").checked = Boolean(s.show_workshop_roi);
     $("set-mod-subm").checked = Boolean(s.enable_submissions);
+    $("set-mod-direct-submit").checked = Boolean(s.member_direct_submit);
     $("set-mod-watch").checked = Boolean(s.enable_watchlist);
+    $("set-mod-audits").checked = Boolean(s.enable_chest_audits);
+    $("set-mod-bal-chart").checked = Boolean(s.enable_balance_chart);
+    $("set-mod-exp-chart").checked = Boolean(s.enable_expense_chart);
+    $("set-auto-voyage-income").checked = Boolean(s.auto_log_voyage_income);
     $("set-public-readonly").checked = Boolean(s.public_readonly);
+
+    // Categories manager
+    const catsList = $("categories-list");
+    catsList.replaceChildren();
+    (state.categories || []).forEach((c) => {
+      const row = document.createElement("div");
+      row.className = "manager-row";
+      const info = document.createElement("div");
+      info.className = "action-row";
+      info.append(badge(tKind(c.kind), c.kind === "income" ? "badge-ok" : "badge-warn"));
+      const lbl = document.createElement("span");
+      lbl.textContent = c.name;
+      info.append(lbl);
+      if (c.is_workshop_metric) info.append(badge(t("cats.workshopTag"), "badge-info"));
+      const actions = document.createElement("div");
+      actions.className = "action-row";
+      actions.append(
+        makeBtn(t("common.delete"), "btn btn-danger btn-sm", async () => {
+          try {
+            await api(`/api/v1/categories/${c.id}`, { method: "DELETE" });
+            toast(t("toast.categoryDeleted"));
+            await refreshAll();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        })
+      );
+      row.append(info, actions);
+      catsList.append(row);
+    });
+
+    // Budget funds manager
+    const fundsList = $("funds-list");
+    fundsList.replaceChildren();
+    (state.funds || []).forEach((f) => {
+      const row = document.createElement("div");
+      row.className = "manager-row";
+      const info = document.createElement("div");
+      info.className = "action-row";
+      const nm = document.createElement("strong");
+      nm.textContent = f.name;
+      info.append(nm, badge(f.target_gil > 0 ? fmtGil(f.target_gil) : f.mode, "badge-info"));
+      if (f.category_filter) info.append(badge(f.category_filter));
+      const actions = document.createElement("div");
+      actions.className = "action-row";
+      actions.append(
+        makeBtn(t("common.delete"), "btn btn-danger btn-sm", async () => {
+          try {
+            await api(`/api/v1/funds/${f.id}`, { method: "DELETE" });
+            toast(t("toast.fundDeleted"));
+            await refreshAll();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        })
+      );
+      row.append(info, actions);
+      fundsList.append(row);
+    });
+
+    // FC Workspaces manager
+    const fcsList = $("fcs-list");
+    fcsList.replaceChildren();
+    (state.fcs || []).forEach((fc) => {
+      const row = document.createElement("div");
+      row.className = "manager-row";
+      const info = document.createElement("div");
+      info.className = "action-row";
+      const nm = document.createElement("strong");
+      nm.textContent = fc.world ? `${fc.fc_name} (${fc.world})` : fc.fc_name;
+      info.append(nm, badge(activePresetLabel(fc.preset), fc.id === state.activeFcId ? "badge-ok" : ""));
+      if (fc.fc_game_id) info.append(badge(fc.fc_game_id));
+      const actions = document.createElement("div");
+      actions.className = "action-row";
+      if (fc.id !== state.activeFcId) {
+        actions.append(
+          makeBtn(t("fc.switchBtn"), "btn btn-secondary btn-sm", async () => {
+            state.activeFcId = fc.id;
+            localStorage.setItem("cl_fc_id", String(fc.id));
+            await refreshAll();
+          })
+        );
+      }
+      if ((state.fcs || []).length > 1) {
+        actions.append(
+          makeBtn(t("common.delete"), "btn btn-danger btn-sm", async () => {
+            try {
+              await api(`/api/v1/fcs/${fc.id}`, { method: "DELETE" });
+              if (state.activeFcId === fc.id) {
+                state.activeFcId = 0;
+                localStorage.removeItem("cl_fc_id");
+              }
+              toast(t("toast.fcDeleted"));
+              await refreshAll();
+            } catch (err) {
+              toast(err.message, "error");
+            }
+          })
+        );
+      }
+      row.append(info, actions);
+      fcsList.append(row);
+    });
 
     const kbody = $("apikeys-body");
     kbody.replaceChildren();
@@ -1480,6 +1790,7 @@
     const needsMember = kind === "deposit" || kind === "withdrawal";
     $("tx-member-field").hidden = !needsMember;
     $("tx-category-field").hidden = kind !== "income" && kind !== "expense";
+    updateCategorySuggestions();
     updateWithdrawBalanceHint();
   }
 
@@ -1783,12 +2094,14 @@
     e.preventDefault();
     if (!e.target.reportValidity()) return;
     $("setup-error").hidden = true;
+    const selectedPreset = document.querySelector('input[name="setup_preset"]:checked')?.value || "simple_treasury";
     try {
       await api("/api/v1/auth/setup", {
         method: "POST",
         body: {
           fc_name: $("setup-fc-name").value,
           world: $("setup-world").value,
+          preset: selectedPreset,
           password: $("setup-password").value,
         },
       });
@@ -2323,6 +2636,30 @@
   $("ledger-scope-filter").addEventListener("change", renderLedger);
   $("subm-status-filter").addEventListener("change", renderSubmissions);
 
+  $("fc-switcher").addEventListener("change", async (e) => {
+    const nextId = parseInt(e.target.value || "0", 10);
+    if (nextId > 0) {
+      state.activeFcId = nextId;
+      localStorage.setItem("cl_fc_id", String(nextId));
+      await refreshAll();
+    }
+  });
+
+  document.querySelectorAll("[data-apply-preset]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/v1/settings", {
+          method: "PUT",
+          body: { preset: btn.dataset.applyPreset, apply_preset: true },
+        });
+        toast(t("toast.settingsUpdated"));
+        await refreshAll();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+  });
+
   // Settings Listeners
   $("settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2334,13 +2671,26 @@
         body: {
           fc_name: $("set-fc-name").value.trim(),
           world: $("set-world").value.trim(),
+          fc_game_id: $("set-fc-game-id").value.trim(),
+          preset: "custom",
           savings_goal_name: $("set-goal-name").value.trim(),
           savings_goal_gil: goalGil,
           low_mrm_threshold: parseInt($("set-low-mrm").value || "0", 10),
           low_ceruleum_threshold: parseInt($("set-low-cer").value || "0", 10),
+          privacy_mode: $("set-privacy-mode").value,
+          delta_auto_audit_mode: $("set-delta-mode").value,
+          enable_member_banking: $("set-mod-banking").checked,
+          enable_withdrawals: $("set-mod-withdrawals").checked,
+          enable_member_shares: $("set-mod-shares").checked,
           enable_submarines: $("set-mod-subs").checked,
+          show_workshop_roi: $("set-mod-roi").checked,
           enable_submissions: $("set-mod-subm").checked,
+          member_direct_submit: $("set-mod-direct-submit").checked,
           enable_watchlist: $("set-mod-watch").checked,
+          enable_chest_audits: $("set-mod-audits").checked,
+          enable_balance_chart: $("set-mod-bal-chart").checked,
+          enable_expense_chart: $("set-mod-exp-chart").checked,
+          auto_log_voyage_income: $("set-auto-voyage-income").checked,
           public_readonly: $("set-public-readonly").checked,
         },
       });
@@ -2351,13 +2701,81 @@
     }
   });
 
-  $("apikey-form").addEventListener("submit", async (e) => {
+  $("category-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!e.target.reportValidity()) return;
     try {
+      await api("/api/v1/categories", {
+        method: "POST",
+        body: {
+          kind: $("cat-kind").value,
+          name: $("cat-name").value.trim(),
+          is_workshop_metric: $("cat-workshop").checked,
+        },
+      });
+      $("cat-name").value = "";
+      $("cat-workshop").checked = false;
+      toast(t("toast.categorySaved"));
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("fund-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    const targetGil = parseGilShorthand($("fund-target").value, { allowZero: true }) ?? 0;
+    try {
+      await api("/api/v1/funds", {
+        method: "POST",
+        body: {
+          name: $("fund-name").value.trim(),
+          target_gil: targetGil,
+          mode: $("fund-mode").value,
+          category_filter: $("fund-category").value.trim(),
+        },
+      });
+      $("fund-form").reset();
+      toast(t("toast.fundSaved"));
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("fc-create-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    try {
+      const created = await api("/api/v1/fcs", {
+        method: "POST",
+        body: {
+          fc_name: $("fc-new-name").value.trim(),
+          world: $("fc-new-world").value.trim(),
+          fc_game_id: $("fc-new-game-id").value.trim(),
+          preset: $("fc-new-preset").value,
+        },
+      });
+      $("fc-create-form").reset();
+      state.activeFcId = created.id;
+      localStorage.setItem("cl_fc_id", String(created.id));
+      toast(t("toast.fcCreated"));
+      await refreshAll();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  $("apikey-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!e.target.reportValidity()) return;
+    const fcSel = $("apikey-fc-scope").value;
+    const fcId = fcSel === "0" ? 0 : (state.activeFcId > 0 ? state.activeFcId : 1);
+    try {
       const res = await api("/api/v1/api-keys", {
         method: "POST",
-        body: { label: $("apikey-label").value.trim(), scope: $("apikey-scope").value },
+        body: { label: $("apikey-label").value.trim(), scope: $("apikey-scope").value, fc_id: fcId },
       });
       $("apikey-label").value = "";
       $("new-apikey-value").textContent = res.plaintext_key;

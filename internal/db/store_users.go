@@ -57,11 +57,11 @@ func (s *Store) UpdateAdminCharacterName(characterName string, now time.Time) er
 	if clean != "" {
 		discordID, _, _ := s.GetAdminDiscordBinding()
 		_, _ = s.sql.Exec(`
-			INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, ?, 'admin', 1, ?)
-			ON CONFLICT(character_name) DO UPDATE SET
+			INSERT INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, ?, 'admin', 1, ?)
+			ON CONFLICT(fc_id, character_name) DO UPDATE SET
 				discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
-		`, clean, discordID, now.Format(time.RFC3339))
+		`, s.FCID(), clean, discordID, now.Format(time.RFC3339))
 	}
 	return nil
 }
@@ -152,9 +152,9 @@ func (s *Store) CreateUser(username, passwordHash, characterName, role string, n
 
 	if cleanChar != "" {
 		_, _ = dbTx.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'member', 1, ?)
-		`, cleanChar, ts)
+			INSERT OR IGNORE INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, '', 'member', 1, ?)
+		`, s.FCID(), cleanChar, ts)
 	}
 
 	if err := dbTx.Commit(); err != nil {
@@ -275,11 +275,11 @@ func (s *Store) UpdateUserSelfProfile(id int64, username, characterName string, 
 		var discordID string
 		_ = dbTx.QueryRow(`SELECT discord_user_id FROM users WHERE id = ?`, id).Scan(&discordID)
 		_, _ = dbTx.Exec(`
-			INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, ?, 'member', 1, ?)
-			ON CONFLICT(character_name) DO UPDATE SET
+			INSERT INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, ?, 'member', 1, ?)
+			ON CONFLICT(fc_id, character_name) DO UPDATE SET
 				discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
-		`, cleanChar, discordID, ts)
+		`, s.FCID(), cleanChar, discordID, ts)
 	}
 	if err := dbTx.Commit(); err != nil {
 		return domain.User{}, err
@@ -365,11 +365,11 @@ func (s *Store) AdminUpdateUser(id int64, characterName, role string, isActive b
 
 	if cleanChar != "" {
 		_, _ = dbTx.Exec(`
-			INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, ?, 'member', 1, ?)
-			ON CONFLICT(character_name) DO UPDATE SET
+			INSERT INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, ?, 'member', 1, ?)
+			ON CONFLICT(fc_id, character_name) DO UPDATE SET
 				discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
-		`, cleanChar, existing.DiscordUserID, ts)
+		`, s.FCID(), cleanChar, existing.DiscordUserID, ts)
 	}
 	if err := dbTx.Commit(); err != nil {
 		return domain.User{}, err

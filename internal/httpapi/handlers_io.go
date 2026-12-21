@@ -54,12 +54,12 @@ func (s *Server) handleImportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 
 	authCtx := getAuth(r)
-	parsed, err := domain.ParseGoogleSheetFormRecordCSV(csvReader, authCtx.Name, s.now())
+	parsed, err := domain.ParseLedgerCSV(csvReader, authCtx.Name, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	imported, skipped, err := s.store.ImportTransactions(parsed.Parsed)
+	imported, skipped, err := s.fcStore(r).ImportTransactions(parsed.Parsed)
 	if err != nil {
 		if errors.Is(err, db.ErrInsufficientBalance) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -76,7 +76,19 @@ func (s *Server) handleImportCSV(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
-	txs, err := s.store.ListOrderedTransactions()
+	authCtx := getAuth(r)
+	fcStore := s.fcStore(r)
+	settings, err := fcStore.GetSettings()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load settings")
+		return
+	}
+	if isRestrictedViewer(authCtx) &&
+		(settings.PrivacyMode == domain.PrivacyPrivateMembers || settings.PrivacyMode == domain.PrivacyOfficersOnly) {
+		writeError(w, http.StatusForbidden, "csv export is restricted by this free company's privacy policy")
+		return
+	}
+	txs, err := fcStore.ListOrderedTransactions()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load transactions")
 		return
@@ -90,4 +102,11 @@ func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="companyledger-transactions.csv"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
+}
+
+func (s *Server) handleSampleCSV(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="companyledger-sample.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, domain.SampleCSVTemplate())
 }

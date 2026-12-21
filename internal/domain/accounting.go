@@ -261,20 +261,50 @@ func ComputeRunningBalances(txs []Transaction) []Transaction {
 
 // ComputeOverview calculates treasury KPIs, reconciliation, and chart series from ordered ledger rows.
 func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit *ChestAudit) OverviewResponse {
+	return ComputeOverviewWithCategories(settings, orderedTxs, latestAudit, nil, nil)
+}
+
+// ComputeOverviewWithCategories calculates overview KPIs using custom FC categories and budget funds.
+func ComputeOverviewWithCategories(
+	settings FCSettings,
+	orderedTxs []Transaction,
+	latestAudit *ChestAudit,
+	categories []FCCategory,
+	funds []BudgetFund,
+) OverviewResponse {
+	fcID := settings.ID
+	if fcID <= 0 {
+		fcID = 1
+	}
+	preset := settings.Preset
+	if preset == "" {
+		preset = PresetSimpleTreasury
+	}
+	privacy := settings.PrivacyMode
+	if privacy == "" {
+		privacy = PrivacyOpen
+	}
+	deltaMode := settings.DeltaAutoAuditMode
+	if deltaMode == "" {
+		deltaMode = DeltaModeRecordOnly
+	}
 	resp := OverviewResponse{
-		FCName:           settings.FCName,
-		World:            settings.World,
-		TotalRecords:     len(orderedTxs),
-		SavingsGoalName:  settings.SavingsGoalName,
-		SavingsGoalGil:   settings.SavingsGoalGil,
-		Modules: ModuleFlags{
-			Submarines:  settings.EnableSubmarines,
-			Submissions: settings.EnableSubmissions,
-			Watchlist:   settings.EnableWatchlist,
-		},
-		LatestAudit:      latestAudit,
-		ExpenseBreakdown: []ExpenseBreakdownItem{},
-		BalanceHistory:   []BalancePoint{},
+		FCID:                fcID,
+		Slug:                settings.Slug,
+		FCName:              settings.FCName,
+		World:               settings.World,
+		Preset:              preset,
+		PrivacyMode:         privacy,
+		AutoLogVoyageIncome: settings.AutoLogVoyageIncome,
+		DeltaAutoAuditMode:  deltaMode,
+		TotalRecords:        len(orderedTxs),
+		SavingsGoalName:     settings.SavingsGoalName,
+		SavingsGoalGil:      settings.SavingsGoalGil,
+		Modules:             ModuleFlagsFromSettings(settings),
+		BudgetFunds:         []BudgetFund{},
+		LatestAudit:         latestAudit,
+		ExpenseBreakdown:    []ExpenseBreakdownItem{},
+		BalanceHistory:      []BalancePoint{},
 	}
 
 	memberNetCap := make(map[string]int64)
@@ -313,7 +343,7 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 			} else {
 				resp.OperatingIncomeGil += tx.AmountGil
 			}
-			if tx.Category == "Submarine / Workshop" {
+			if IsWorkshopCategory("income", tx.Category, categories) {
 				resp.SubRevenueGil += tx.AmountGil
 			}
 		case "expense":
@@ -332,7 +362,7 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 			if tx.Category == "Housing" && tx.Scope != "pass_through" {
 				resp.HousingExpenseGil += tx.AmountGil
 			}
-			if tx.Category == "Submarine / Workshop" {
+			if IsWorkshopCategory("expense", tx.Category, categories) {
 				resp.SubCapexGil += tx.AmountGil
 			}
 		}
@@ -368,7 +398,81 @@ func ComputeOverview(settings FCSettings, orderedTxs []Transaction, latestAudit 
 			ChestBalanceGil: balanceByDate[d],
 		})
 	}
+	if len(funds) > 0 {
+		resp.BudgetFunds = ComputeBudgetFunds(funds, resp, orderedTxs)
+	}
 	return resp
+}
+
+// IsWorkshopCategory checks whether a category counts toward Submarine/Workshop ROI metrics.
+func IsWorkshopCategory(kind, category string, categories []FCCategory) bool {
+	cat := strings.TrimSpace(category)
+	if cat == "" {
+		return false
+	}
+	if len(categories) > 0 {
+		for _, c := range categories {
+			if strings.EqualFold(c.Kind, kind) && strings.EqualFold(strings.TrimSpace(c.Name), cat) {
+				return c.IsWorkshopMetric
+			}
+		}
+	}
+	low := strings.ToLower(cat)
+	return low == "submarine / workshop" || low == "submarines / workshop"
+}
+
+// ComputeBudgetFunds calculates current Gil and progress percent for each configurable fund card.
+func ComputeBudgetFunds(funds []BudgetFund, overview OverviewResponse, orderedTxs []Transaction) []BudgetFund {
+	out := make([]BudgetFund, len(funds))
+	for i, f := range funds {
+		item := f
+		filter := strings.ToLower(strings.TrimSpace(f.CategoryFilter))
+		switch f.Mode {
+		case FundModeDonations:
+			item.CurrentGil = overview.MemberDepositsGil
+		case FundModeCategoryNet:
+			var inc, exp int64
+			for _, tx := range orderedTxs {
+				if tx.Scope == "pass_through" {
+					continue
+				}
+				if filter != "" && !strings.EqualFold(strings.TrimSpace(tx.Category), filter) {
+					continue
+				}
+				if tx.Kind == "income" {
+					inc += tx.AmountGil
+				} else if tx.Kind == "expense" {
+					exp += tx.AmountGil
+				}
+			}
+			item.CurrentGil = inc - exp
+		case FundModeCategoryExpense:
+			var exp int64
+			for _, tx := range orderedTxs {
+				if tx.Scope == "pass_through" || tx.Kind != "expense" {
+					continue
+				}
+				if filter != "" && !strings.EqualFold(strings.TrimSpace(tx.Category), filter) {
+					continue
+				}
+				exp += tx.AmountGil
+			}
+			item.CurrentGil = exp
+		default:
+			item.CurrentGil = overview.ChestBalanceGil
+		}
+		if item.TargetGil > 0 {
+			pct := math.Round((float64(item.CurrentGil)/float64(item.TargetGil))*1000) / 10
+			if pct < 0 {
+				pct = 0
+			} else if pct > 999.9 {
+				pct = 999.9
+			}
+			item.ProgressPercent = pct
+		}
+		out[i] = item
+	}
+	return out
 }
 
 // ComputeMembers builds per-member deposit, withdrawal, and share totals.
@@ -478,15 +582,20 @@ func ComputeMembers(
 
 // ComputeSubmarineROI derives submersible CAPEX, revenue, net, and ROI percentage.
 func ComputeSubmarineROI(orderedTxs []Transaction) SubmarineROI {
+	return ComputeSubmarineROIWithCategories(orderedTxs, nil)
+}
+
+// ComputeSubmarineROIWithCategories derives workshop ROI using the FC's configured category tags.
+func ComputeSubmarineROIWithCategories(orderedTxs []Transaction, categories []FCCategory) SubmarineROI {
 	var roi SubmarineROI
 	for _, tx := range orderedTxs {
-		if tx.Category != "Submarine / Workshop" {
+		if tx.Scope == "pass_through" {
 			continue
 		}
-		if tx.Kind == "expense" {
+		if tx.Kind == "expense" && IsWorkshopCategory("expense", tx.Category, categories) {
 			roi.CapexGil += tx.AmountGil
 			roi.ExpenseEntries++
-		} else if tx.Kind == "income" {
+		} else if tx.Kind == "income" && IsWorkshopCategory("income", tx.Category, categories) {
 			roi.RevenueGil += tx.AmountGil
 			roi.IncomeEntries++
 		}

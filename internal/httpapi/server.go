@@ -141,10 +141,24 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("PUT /api/v1/resources/{id}", s.require(capLedgerWrite, s.handleUpdateResource))
 	m.HandleFunc("DELETE /api/v1/resources/{id}", s.require(capOfficerWrite, s.handleDeleteResource))
 
+	// Free Company workspaces, categories & budget funds
+	m.HandleFunc("GET /api/v1/fcs", s.handleListFCs)
+	m.HandleFunc("POST /api/v1/fcs", s.require(capAdminOnly, s.handleCreateFC))
+	m.HandleFunc("DELETE /api/v1/fcs/{id}", s.require(capAdminOnly, s.handleDeleteFC))
+	m.HandleFunc("GET /api/v1/categories", s.require(capRead, s.handleListCategories))
+	m.HandleFunc("POST /api/v1/categories", s.require(capAdminOnly, s.handleCreateCategory))
+	m.HandleFunc("PUT /api/v1/categories/{id}", s.require(capAdminOnly, s.handleUpdateCategory))
+	m.HandleFunc("DELETE /api/v1/categories/{id}", s.require(capAdminOnly, s.handleDeleteCategory))
+	m.HandleFunc("GET /api/v1/funds", s.require(capRead, s.handleListFunds))
+	m.HandleFunc("POST /api/v1/funds", s.require(capAdminOnly, s.handleCreateFund))
+	m.HandleFunc("PUT /api/v1/funds/{id}", s.require(capAdminOnly, s.handleUpdateFund))
+	m.HandleFunc("DELETE /api/v1/funds/{id}", s.require(capAdminOnly, s.handleDeleteFund))
+
 	// CSV / local backup import & export
 	m.HandleFunc("POST /api/v1/import/csv", s.require(capAdminOnly, s.handleImportCSV))
 	m.HandleFunc("POST /api/v1/import/local-json", s.require(capAdminOnly, s.handleImportLocalBackup))
 	m.HandleFunc("GET /api/v1/export/transactions.csv", s.require(capRead, s.handleExportCSV))
+	m.HandleFunc("GET /api/v1/export/sample.csv", s.handleSampleCSV)
 
 	// Embedded Web UI static assets & SPA fallback
 	fileServer := http.FileServer(http.FS(s.staticFS))

@@ -58,23 +58,23 @@ func insufficientBalanceError(member string, available, requested int64) error {
 	)
 }
 
-func memberDepositBalanceTx(tx *sql.Tx, memberName string, excludeTxID int64) (int64, error) {
+func memberDepositBalanceTx(tx *sql.Tx, fcID int64, memberName string, excludeTxID int64) (int64, error) {
 	var bal int64
 	err := tx.QueryRow(`
 		SELECT COALESCE(SUM(CASE kind WHEN 'deposit' THEN amount_gil WHEN 'withdrawal' THEN -amount_gil ELSE 0 END), 0)
 		FROM transactions
-		WHERE LOWER(TRIM(member_name)) = LOWER(TRIM(?)) AND id <> ?
-	`, memberName, excludeTxID).Scan(&bal)
+		WHERE fc_id = ? AND LOWER(TRIM(member_name)) = LOWER(TRIM(?)) AND id <> ?
+	`, fcID, memberName, excludeTxID).Scan(&bal)
 	return bal, err
 }
 
-func pendingWithdrawalTotalTx(tx *sql.Tx, memberName string) (int64, error) {
+func pendingWithdrawalTotalTx(tx *sql.Tx, fcID int64, memberName string) (int64, error) {
 	var total int64
 	err := tx.QueryRow(`
 		SELECT COALESCE(SUM(amount_gil), 0)
 		FROM pending_submissions
-		WHERE status = 'pending' AND kind = 'withdrawal' AND LOWER(TRIM(member_name)) = LOWER(TRIM(?))
-	`, memberName).Scan(&total)
+		WHERE fc_id = ? AND status = 'pending' AND kind = 'withdrawal' AND LOWER(TRIM(member_name)) = LOWER(TRIM(?))
+	`, fcID, memberName).Scan(&total)
 	return total, err
 }
 
@@ -121,34 +121,28 @@ func (s *Store) SetAdminPasswordHash(hash string) error {
 	return err
 }
 
-// GetSettings returns the current FC settings.
+// GetSettings returns the current FC settings for this store's active FC.
 func (s *Store) GetSettings() (domain.FCSettings, error) {
-	var out domain.FCSettings
-	var pub, enSub, enSubm, enWatch int
-	err := s.sql.QueryRow(`
-		SELECT fc_name, world, public_readonly,
-		       savings_goal_name, savings_goal_gil,
-		       enable_submarines, enable_submissions, enable_watchlist,
-		       low_mrm_threshold, low_ceruleum_threshold
-		FROM fc_settings WHERE id = 1
-	`).Scan(
-		&out.FCName, &out.World, &pub,
-		&out.SavingsGoalName, &out.SavingsGoalGil,
-		&enSub, &enSubm, &enWatch,
-		&out.LowMRMThreshold, &out.LowCeruleumThreshold,
-	)
-	out.PublicReadOnly = pub != 0
-	out.EnableSubmarines = enSub != 0
-	out.EnableSubmissions = enSubm != 0
-	out.EnableWatchlist = enWatch != 0
-	return out, err
+	return s.GetFCByID(s.FCID())
 }
 
-// UpdateSettings updates fc_settings.
+// UpdateSettings updates fc_settings for this store's active FC.
 func (s *Store) UpdateSettings(in domain.FCSettings) (domain.FCSettings, error) {
 	name := strings.TrimSpace(in.FCName)
 	if name == "" {
 		name = "Free Company"
+	}
+	preset := strings.ToLower(strings.TrimSpace(in.Preset))
+	if !domain.ValidPreset(preset) {
+		preset = domain.PresetSimpleTreasury
+	}
+	privacy := strings.ToLower(strings.TrimSpace(in.PrivacyMode))
+	if !domain.ValidPrivacyMode(privacy) {
+		privacy = domain.PrivacyOpen
+	}
+	deltaMode := strings.ToLower(strings.TrimSpace(in.DeltaAutoAuditMode))
+	if !domain.ValidDeltaAutoAuditMode(deltaMode) {
+		deltaMode = domain.DeltaModeRecordOnly
 	}
 	goalGil := in.SavingsGoalGil
 	if goalGil < 0 {
@@ -156,36 +150,34 @@ func (s *Store) UpdateSettings(in domain.FCSettings) (domain.FCSettings, error) 
 	} else if goalGil > 100_000_000_000 {
 		goalGil = 100_000_000_000
 	}
-	mrmThresh := in.LowMRMThreshold
-	if mrmThresh < 0 {
-		mrmThresh = 0
-	} else if mrmThresh > 99999 {
-		mrmThresh = 99999
-	}
-	cerThresh := in.LowCeruleumThreshold
-	if cerThresh < 0 {
-		cerThresh = 0
-	} else if cerThresh > 99999 {
-		cerThresh = 99999
-	}
-	btoi := func(b bool) int {
-		if b {
-			return 1
-		}
-		return 0
-	}
+	mrmThresh := clampStock(in.LowMRMThreshold, 99999)
+	cerThresh := clampStock(in.LowCeruleumThreshold, 99999)
+
 	_, err := s.sql.Exec(`
 		UPDATE fc_settings
-		SET fc_name = ?, world = ?, default_loan_daily_bps = 0, public_readonly = ?,
+		SET fc_game_id = ?, fc_name = ?, world = ?, preset = ?, default_loan_daily_bps = 0,
+		    public_readonly = ?, privacy_mode = ?,
 		    savings_goal_name = ?, savings_goal_gil = ?,
+		    enable_member_banking = ?, enable_withdrawals = ?, enable_member_shares = ?,
 		    enable_submarines = ?, enable_loans = 0, enable_submissions = ?, enable_watchlist = ?,
+		    enable_chest_audits = ?, enable_balance_chart = ?, enable_expense_chart = ?,
+		    show_workshop_roi = ?, member_direct_submit = ?, require_withdrawal_approval = ?,
+		    auto_log_voyage_income = ?, delta_auto_audit_mode = ?,
 		    low_mrm_threshold = ?, low_ceruleum_threshold = ?
-		WHERE id = 1
-	`, name, strings.TrimSpace(in.World), btoi(in.PublicReadOnly),
+		WHERE id = ?
+	`, strings.TrimSpace(in.FCGameID), name, strings.TrimSpace(in.World), preset,
+		btoi(in.PublicReadOnly), privacy,
 		strings.TrimSpace(in.SavingsGoalName), goalGil,
+		btoi(in.EnableMemberBanking), btoi(in.EnableWithdrawals), btoi(in.EnableMemberShares),
 		btoi(in.EnableSubmarines), btoi(in.EnableSubmissions), btoi(in.EnableWatchlist),
-		mrmThresh, cerThresh)
+		btoi(in.EnableChestAudits), btoi(in.EnableBalanceChart), btoi(in.EnableExpenseChart),
+		btoi(in.ShowWorkshopROI), btoi(in.MemberDirectSubmit), btoi(in.RequireWithdrawalApproval),
+		btoi(in.AutoLogVoyageIncome), deltaMode,
+		mrmThresh, cerThresh, s.FCID())
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return domain.FCSettings{}, ErrConflict
+		}
 		return domain.FCSettings{}, err
 	}
 	return s.GetSettings()
@@ -230,15 +222,16 @@ func (s *Store) SeedDefaultsIfEmpty(fcName string, publicReadOnly bool, adminPas
 	return err
 }
 
-// ListOrderedTransactions returns all transactions ordered chronologically with running balances.
+// ListOrderedTransactions returns all transactions for the active FC ordered chronologically with running balances.
 func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		       asset_impact_gil, details, source, created_by, created_at,
 		       updated_at, updated_by
 		FROM transactions
+		WHERE fc_id = ?
 		ORDER BY tx_date ASC, id ASC
-	`)
+	`, s.FCID())
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +268,7 @@ func (s *Store) CreateTransaction(tx domain.Transaction, linkDeltaID *int64) (do
 	defer func() { _ = dbTx.Rollback() }()
 
 	if tx.Kind == "withdrawal" {
-		avail, err := memberDepositBalanceTx(dbTx, tx.MemberName, 0)
+		avail, err := memberDepositBalanceTx(dbTx, s.FCID(), tx.MemberName, 0)
 		if err != nil {
 			return domain.Transaction{}, err
 		}
@@ -291,10 +284,10 @@ func (s *Store) CreateTransaction(tx domain.Transaction, linkDeltaID *int64) (do
 
 	res, err := dbTx.Exec(`
 		INSERT INTO transactions
-		(tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
+		(fc_id, tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		 asset_impact_gil, no_interest_days, details, source, created_by, created_at, dedupe_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
-	`, tx.TxDate, tx.Kind, tx.Category, tx.Scope, tx.MemberName, tx.AmountGil,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+	`, s.FCID(), tx.TxDate, tx.Kind, tx.Category, tx.Scope, tx.MemberName, tx.AmountGil,
 		tx.ChestFlowGil, tx.AssetImpactGil, tx.Details,
 		tx.Source, tx.CreatedBy, tx.CreatedAt, dedupe)
 	if err != nil {
@@ -309,13 +302,13 @@ func (s *Store) CreateTransaction(tx domain.Transaction, linkDeltaID *int64) (do
 
 	if tx.MemberName != "" {
 		_, _ = dbTx.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'member', 1, ?)
-		`, tx.MemberName, tx.CreatedAt)
+			INSERT OR IGNORE INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, '', 'member', 1, ?)
+		`, s.FCID(), tx.MemberName, tx.CreatedAt)
 	}
 
 	if linkDeltaID != nil && *linkDeltaID > 0 {
-		if _, err := dbTx.Exec(`UPDATE gil_deltas SET linked_transaction_id = ? WHERE id = ?`, id, *linkDeltaID); err != nil {
+		if _, err := dbTx.Exec(`UPDATE gil_deltas SET linked_transaction_id = ? WHERE id = ? AND fc_id = ?`, id, *linkDeltaID, s.FCID()); err != nil {
 			return domain.Transaction{}, err
 		}
 	}
@@ -336,9 +329,9 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 
 	stmt, err := dbTx.Prepare(`
 		INSERT OR IGNORE INTO transactions
-		(tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
+		(fc_id, tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		 asset_impact_gil, no_interest_days, details, source, created_by, created_at, dedupe_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return 0, 0, err
@@ -346,8 +339,8 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 	defer stmt.Close()
 
 	memberStmt, err := dbTx.Prepare(`
-		INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-		VALUES (?, '', 'member', 1, ?)
+		INSERT OR IGNORE INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+		VALUES (?, ?, '', 'member', 1, ?)
 	`)
 	if err != nil {
 		return 0, 0, err
@@ -358,10 +351,10 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 	for _, t := range txs {
 		var dedupe any
 		if t.DedupeKey != "" {
-			dedupe = t.DedupeKey
+			dedupe = fmt.Sprintf("fc%d:%s", s.FCID(), t.DedupeKey)
 		}
 		res, err := stmt.Exec(
-			t.TxDate, t.Kind, t.Category, t.Scope, t.MemberName, t.AmountGil,
+			s.FCID(), t.TxDate, t.Kind, t.Category, t.Scope, t.MemberName, t.AmountGil,
 			t.ChestFlowGil, t.AssetImpactGil, t.Details,
 			t.Source, t.CreatedBy, t.CreatedAt, dedupe,
 		)
@@ -372,7 +365,7 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 		if n > 0 {
 			imported++
 			if t.MemberName != "" {
-				_, _ = memberStmt.Exec(t.MemberName, t.CreatedAt)
+				_, _ = memberStmt.Exec(s.FCID(), t.MemberName, t.CreatedAt)
 				if t.Kind == "withdrawal" {
 					key := strings.ToLower(strings.TrimSpace(t.MemberName))
 					if _, exists := checkedMembers[key]; !exists {
@@ -393,7 +386,7 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 		sort.Strings(keys)
 		for _, k := range keys {
 			displayName := checkedMembers[k]
-			bal, err := memberDepositBalanceTx(dbTx, displayName, 0)
+			bal, err := memberDepositBalanceTx(dbTx, s.FCID(), displayName, 0)
 			if err != nil {
 				return 0, 0, err
 			}
@@ -423,7 +416,7 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 	defer func() { _ = dbTx.Rollback() }()
 
 	var oldKind, oldMember string
-	err = dbTx.QueryRow(`SELECT kind, member_name FROM transactions WHERE id = ?`, id).Scan(&oldKind, &oldMember)
+	err = dbTx.QueryRow(`SELECT kind, member_name FROM transactions WHERE id = ? AND fc_id = ?`, id, s.FCID()).Scan(&oldKind, &oldMember)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Transaction{}, ErrNotFound
 	}
@@ -432,7 +425,7 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 	}
 
 	if tx.Kind == "withdrawal" {
-		avail, err := memberDepositBalanceTx(dbTx, tx.MemberName, id)
+		avail, err := memberDepositBalanceTx(dbTx, s.FCID(), tx.MemberName, id)
 		if err != nil {
 			return domain.Transaction{}, err
 		}
@@ -441,7 +434,7 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 		}
 	}
 	if oldKind == "deposit" {
-		availOld, err := memberDepositBalanceTx(dbTx, oldMember, id)
+		availOld, err := memberDepositBalanceTx(dbTx, s.FCID(), oldMember, id)
 		if err != nil {
 			return domain.Transaction{}, err
 		}
@@ -470,10 +463,10 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 		SET tx_date = ?, kind = ?, category = ?, scope = ?, member_name = ?,
 		    amount_gil = ?, chest_flow_gil = ?, asset_impact_gil = ?,
 		    no_interest_days = 0, details = ?, updated_at = ?, updated_by = ?
-		WHERE id = ?
+		WHERE id = ? AND fc_id = ?
 	`, tx.TxDate, tx.Kind, tx.Category, tx.Scope, tx.MemberName,
 		tx.AmountGil, tx.ChestFlowGil, tx.AssetImpactGil,
-		tx.Details, updatedAt, cleanActor, id)
+		tx.Details, updatedAt, cleanActor, id, s.FCID())
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -483,9 +476,9 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 	}
 	if tx.MemberName != "" {
 		_, _ = dbTx.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'member', 1, ?)
-		`, tx.MemberName, updatedAt)
+			INSERT OR IGNORE INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, '', 'member', 1, ?)
+		`, s.FCID(), tx.MemberName, updatedAt)
 	}
 	if err := dbTx.Commit(); err != nil {
 		return domain.Transaction{}, err
@@ -512,7 +505,7 @@ func (s *Store) DeleteTransaction(id int64) error {
 	defer func() { _ = dbTx.Rollback() }()
 
 	var kind, memberName string
-	err = dbTx.QueryRow(`SELECT kind, member_name FROM transactions WHERE id = ?`, id).Scan(&kind, &memberName)
+	err = dbTx.QueryRow(`SELECT kind, member_name FROM transactions WHERE id = ? AND fc_id = ?`, id, s.FCID()).Scan(&kind, &memberName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -520,7 +513,7 @@ func (s *Store) DeleteTransaction(id int64) error {
 		return err
 	}
 	if kind == "deposit" {
-		postBal, err := memberDepositBalanceTx(dbTx, memberName, id)
+		postBal, err := memberDepositBalanceTx(dbTx, s.FCID(), memberName, id)
 		if err != nil {
 			return err
 		}
@@ -534,7 +527,7 @@ func (s *Store) DeleteTransaction(id int64) error {
 		}
 	}
 
-	res, err := dbTx.Exec(`DELETE FROM transactions WHERE id = ?`, id)
+	res, err := dbTx.Exec(`DELETE FROM transactions WHERE id = ? AND fc_id = ?`, id, s.FCID())
 	if err != nil {
 		return err
 	}
@@ -545,12 +538,12 @@ func (s *Store) DeleteTransaction(id int64) error {
 	return dbTx.Commit()
 }
 
-// ListMembers returns all members ordered by character name.
+// ListMembers returns all members for the active FC ordered by character name.
 func (s *Store) ListMembers() ([]domain.Member, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, character_name, discord_user_id, role, is_active, created_at
-		FROM members ORDER BY character_name ASC
-	`)
+		FROM members WHERE fc_id = ? ORDER BY character_name ASC
+	`, s.FCID())
 	if err != nil {
 		return nil, err
 	}
@@ -571,14 +564,14 @@ func (s *Store) ListMembers() ([]domain.Member, error) {
 	return out, rows.Err()
 }
 
-// GetMemberByID looks up a member by ID.
+// GetMemberByID looks up a member by ID within the active FC.
 func (s *Store) GetMemberByID(id int64) (*domain.Member, error) {
 	var m domain.Member
 	var active int
 	err := s.sql.QueryRow(`
 		SELECT id, character_name, discord_user_id, role, is_active, created_at
-		FROM members WHERE id = ? LIMIT 1
-	`, id).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
+		FROM members WHERE id = ? AND fc_id = ? LIMIT 1
+	`, id, s.FCID()).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -590,14 +583,14 @@ func (s *Store) GetMemberByID(id int64) (*domain.Member, error) {
 	return &m, nil
 }
 
-// GetMemberByName looks up a member by case-insensitive character name.
+// GetMemberByName looks up a member by case-insensitive character name within the active FC.
 func (s *Store) GetMemberByName(name string) (*domain.Member, error) {
 	var m domain.Member
 	var active int
 	err := s.sql.QueryRow(`
 		SELECT id, character_name, discord_user_id, role, is_active, created_at
-		FROM members WHERE character_name = ? LIMIT 1
-	`, strings.TrimSpace(name)).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
+		FROM members WHERE fc_id = ? AND character_name = ? LIMIT 1
+	`, s.FCID(), strings.TrimSpace(name)).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -609,7 +602,7 @@ func (s *Store) GetMemberByName(name string) (*domain.Member, error) {
 	return &m, nil
 }
 
-// FindMemberByDiscordID looks up an active FC member by Discord snowflake ID.
+// FindMemberByDiscordID looks up an active FC member by Discord snowflake ID within the active FC.
 func (s *Store) FindMemberByDiscordID(discordID string) (*domain.Member, error) {
 	if strings.TrimSpace(discordID) == "" {
 		return nil, nil
@@ -618,8 +611,8 @@ func (s *Store) FindMemberByDiscordID(discordID string) (*domain.Member, error) 
 	var active int
 	err := s.sql.QueryRow(`
 		SELECT id, character_name, discord_user_id, role, is_active, created_at
-		FROM members WHERE discord_user_id = ? LIMIT 1
-	`, strings.TrimSpace(discordID)).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
+		FROM members WHERE fc_id = ? AND discord_user_id = ? LIMIT 1
+	`, s.FCID(), strings.TrimSpace(discordID)).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -631,7 +624,7 @@ func (s *Store) FindMemberByDiscordID(discordID string) (*domain.Member, error) 
 	return &m, nil
 }
 
-// UpsertMember inserts or updates a member roster record.
+// UpsertMember inserts or updates a member roster record within the active FC.
 func (s *Store) UpsertMember(name, discordUserID, role string, isActive bool, now time.Time) (domain.Member, error) {
 	cleanName, err := domain.ValidateCharacterName(name, true)
 	if err != nil {
@@ -651,13 +644,13 @@ func (s *Store) UpsertMember(name, discordUserID, role string, isActive bool, no
 	}
 
 	_, err = s.sql.Exec(`
-		INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT(character_name) DO UPDATE SET
+		INSERT INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(fc_id, character_name) DO UPDATE SET
 			discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END,
 			role = excluded.role,
 			is_active = excluded.is_active
-	`, cleanName, strings.TrimSpace(discordUserID), cleanRole, activeVal, now.Format(time.RFC3339))
+	`, s.FCID(), cleanName, strings.TrimSpace(discordUserID), cleanRole, activeVal, now.Format(time.RFC3339))
 	if err != nil {
 		return domain.Member{}, err
 	}
@@ -666,16 +659,16 @@ func (s *Store) UpsertMember(name, discordUserID, role string, isActive bool, no
 	var active int
 	err = s.sql.QueryRow(`
 		SELECT id, character_name, discord_user_id, role, is_active, created_at
-		FROM members WHERE character_name = ?
-	`, cleanName).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
+		FROM members WHERE fc_id = ? AND character_name = ?
+	`, s.FCID(), cleanName).Scan(&m.ID, &m.CharacterName, &m.DiscordUserID, &m.Role, &active, &m.CreatedAt)
 	m.IsActive = active != 0
 	m.CreatedAt = domain.NormalizeTimestampToLocation(m.CreatedAt, s.location())
 	return m, err
 }
 
-// DeleteMember removes a member record by ID.
+// DeleteMember removes a member record by ID within the active FC.
 func (s *Store) DeleteMember(id int64) error {
-	res, err := s.sql.Exec(`DELETE FROM members WHERE id = ?`, id)
+	res, err := s.sql.Exec(`DELETE FROM members WHERE id = ? AND fc_id = ?`, id, s.FCID())
 	if err != nil {
 		return err
 	}
@@ -697,7 +690,7 @@ func (s *Store) RecordChestAudit(req domain.ChestAuditCreateRequest, fallbackAct
 	}
 
 	var expected int64
-	if err := s.sql.QueryRow(`SELECT COALESCE(SUM(chest_flow_gil), 0) FROM transactions`).Scan(&expected); err != nil {
+	if err := s.sql.QueryRow(`SELECT COALESCE(SUM(chest_flow_gil), 0) FROM transactions WHERE fc_id = ?`, s.FCID()).Scan(&expected); err != nil {
 		return domain.ChestAudit{}, err
 	}
 
@@ -724,9 +717,9 @@ func (s *Store) RecordChestAudit(req domain.ChestAuditCreateRequest, fallbackAct
 	notes := strings.TrimSpace(req.Notes)
 
 	res, err := s.sql.Exec(`
-		INSERT INTO chest_audits (audited_at, audit_date, audited_by, actual_gil, expected_gil, variance_gil, status, notes, source)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, auditedAt, auditDate, auditedBy, req.ActualGil, expected, variance, status, notes, source)
+		INSERT INTO chest_audits (fc_id, audited_at, audit_date, audited_by, actual_gil, expected_gil, variance_gil, status, notes, source)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, s.FCID(), auditedAt, auditDate, auditedBy, req.ActualGil, expected, variance, status, notes, source)
 	if err != nil {
 		return domain.ChestAudit{}, err
 	}
@@ -753,8 +746,8 @@ func (s *Store) ListChestAudits(limit int) ([]domain.ChestAudit, error) {
 	}
 	rows, err := s.sql.Query(`
 		SELECT id, audited_at, audit_date, audited_by, actual_gil, expected_gil, variance_gil, status, notes, source
-		FROM chest_audits ORDER BY id DESC LIMIT ?
-	`, limit)
+		FROM chest_audits WHERE fc_id = ? ORDER BY id DESC LIMIT ?
+	`, s.FCID(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -802,9 +795,9 @@ func (s *Store) RecordGilDelta(req domain.GilDeltaCreateRequest, fallbackActor s
 	note := strings.TrimSpace(req.Note)
 
 	res, err := s.sql.Exec(`
-		INSERT OR IGNORE INTO gil_deltas (observed_at, previous_gil, new_gil, delta_gil, observed_by, note)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, obsAt, req.PreviousGil, req.NewGil, delta, by, note)
+		INSERT OR IGNORE INTO gil_deltas (fc_id, observed_at, previous_gil, new_gil, delta_gil, observed_by, note)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, s.FCID(), obsAt, req.PreviousGil, req.NewGil, delta, by, note)
 	if err != nil {
 		return domain.GilDelta{}, false, err
 	}
@@ -816,8 +809,8 @@ func (s *Store) RecordGilDelta(req domain.GilDeltaCreateRequest, fallbackActor s
 	err = s.sql.QueryRow(`
 		SELECT id, observed_at, previous_gil, new_gil, delta_gil, observed_by, note, linked_transaction_id
 		FROM gil_deltas
-		WHERE observed_at = ? AND previous_gil = ? AND new_gil = ?
-	`, obsAt, req.PreviousGil, req.NewGil).Scan(
+		WHERE fc_id = ? AND observed_at = ? AND previous_gil = ? AND new_gil = ?
+	`, s.FCID(), obsAt, req.PreviousGil, req.NewGil).Scan(
 		&out.ID, &out.ObservedAt, &out.PreviousGil, &out.NewGil, &out.DeltaGil,
 		&out.ObservedBy, &out.Note, &linked,
 	)
@@ -836,8 +829,8 @@ func (s *Store) ListGilDeltas(limit int) ([]domain.GilDelta, error) {
 	}
 	rows, err := s.sql.Query(`
 		SELECT id, observed_at, previous_gil, new_gil, delta_gil, observed_by, note, linked_transaction_id
-		FROM gil_deltas ORDER BY id DESC LIMIT ?
-	`, limit)
+		FROM gil_deltas WHERE fc_id = ? ORDER BY id DESC LIMIT ?
+	`, s.FCID(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -866,6 +859,12 @@ func (s *Store) ListGilDeltas(limit int) ([]domain.GilDelta, error) {
 
 // SyncSubmarines upserts fleet slots, appends deduplicated voyage loot history, and snapshots consumables.
 func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, now time.Time) (newVoyages int, stockSaved bool, err error) {
+	created, stockSaved, err := s.SyncSubmarinesDetailed(req, actor, now)
+	return len(created), stockSaved, err
+}
+
+// SyncSubmarinesDetailed returns the newly recorded voyage rows so callers can post optional auto-income entries.
+func (s *Store) SyncSubmarinesDetailed(req domain.SubmarineSyncRequest, actor string, now time.Time) (createdVoyages []domain.VoyageRecord, stockSaved bool, err error) {
 	capturedAt := domain.FormatServerTimestamp(req.CapturedAt, now)
 	capturedBy := strings.TrimSpace(req.CapturedBy)
 	if capturedBy == "" {
@@ -874,7 +873,7 @@ func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, no
 
 	dbTx, err := s.sql.Begin()
 	if err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
 	defer func() { _ = dbTx.Rollback() }()
 
@@ -901,10 +900,10 @@ func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, no
 
 		_, err := dbTx.Exec(`
 			INSERT INTO submarines
-			(slot_index, name, rank, build_code, route_code, return_time_unix, current_exp,
+			(fc_id, slot_index, name, rank, build_code, route_code, return_time_unix, current_exp,
 			 next_level_exp, salvaged_accessories_gil, total_vendor_gil, est_gil_per_cycle, notes, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(slot_index) DO UPDATE SET
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(fc_id, slot_index) DO UPDATE SET
 				name = excluded.name,
 				rank = excluded.rank,
 				build_code = excluded.build_code,
@@ -917,28 +916,27 @@ func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, no
 				est_gil_per_cycle = CASE WHEN excluded.est_gil_per_cycle > 0 THEN excluded.est_gil_per_cycle ELSE submarines.est_gil_per_cycle END,
 				notes = CASE WHEN excluded.notes <> '' THEN excluded.notes ELSE submarines.notes END,
 				updated_at = excluded.updated_at
-		`, slot.SlotIndex, name, slot.Rank, build, route, slot.ReturnTimeUnix,
+		`, s.FCID(), slot.SlotIndex, name, slot.Rank, build, route, slot.ReturnTimeUnix,
 			slot.CurrentExp, slot.NextLevelExp, slot.SalvagedAccessoriesGil,
 			slot.TotalVendorGil, est, strings.TrimSpace(slot.Notes), capturedAt)
 		if err != nil {
-			return 0, false, err
+			return nil, false, err
 		}
 
 		if len(slot.LastLoot) > 0 || slot.SalvagedAccessoriesGil > 0 || slot.TotalVendorGil > 0 {
-			dkey := voyageDedupeKey(slot, name, route)
+			dkey := voyageDedupeKey(s.FCID(), slot, name, route)
 			res, err := dbTx.Exec(`
 				INSERT OR IGNORE INTO voyages
-				(slot_index, submarine_name, completed_at, return_time_unix, route_code,
+				(fc_id, slot_index, submarine_name, completed_at, return_time_unix, route_code,
 				 salvaged_accessories_gil, total_vendor_gil, dedupe_key)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			`, slot.SlotIndex, name, capturedAt, slot.ReturnTimeUnix, route,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, s.FCID(), slot.SlotIndex, name, capturedAt, slot.ReturnTimeUnix, route,
 				slot.SalvagedAccessoriesGil, slot.TotalVendorGil, dkey)
 			if err != nil {
-				return 0, false, err
+				return nil, false, err
 			}
 			n, _ := res.RowsAffected()
 			if n > 0 {
-				newVoyages++
 				voyageID, _ := res.LastInsertId()
 				for _, item := range slot.LastLoot {
 					hq := 0
@@ -949,9 +947,20 @@ func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, no
 						INSERT INTO voyage_loot (voyage_id, item_id, item_name, quantity, vendor_price_each, is_hq)
 						VALUES (?, ?, ?, ?, ?, ?)
 					`, voyageID, item.ItemID, item.Name, item.Quantity, item.VendorPriceEach, hq); err != nil {
-						return 0, false, err
+						return nil, false, err
 					}
 				}
+				createdVoyages = append(createdVoyages, domain.VoyageRecord{
+					ID:                     voyageID,
+					SlotIndex:              slot.SlotIndex,
+					SubmarineName:          name,
+					CompletedAt:            capturedAt,
+					ReturnTimeUnix:         slot.ReturnTimeUnix,
+					RouteCode:              route,
+					SalvagedAccessoriesGil: slot.SalvagedAccessoriesGil,
+					TotalVendorGil:         slot.TotalVendorGil,
+					Loot:                   slot.LastLoot,
+				})
 			}
 		}
 	}
@@ -961,34 +970,35 @@ func (s *Store) SyncSubmarines(req domain.SubmarineSyncRequest, actor string, no
 		var prevCM, prevBM, prevCC, prevBC, prevFC int
 		err := dbTx.QueryRow(`
 			SELECT chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits
-			FROM stock_snapshots ORDER BY id DESC LIMIT 1
-		`).Scan(&prevCM, &prevBM, &prevCC, &prevBC, &prevFC)
+			FROM stock_snapshots WHERE fc_id = ? ORDER BY id DESC LIMIT 1
+		`, s.FCID()).Scan(&prevCM, &prevBM, &prevCC, &prevBC, &prevFC)
 		changed := errors.Is(err, sql.ErrNoRows) ||
 			prevCM != st.ChestMRM || prevBM != st.BagMRM ||
 			prevCC != st.ChestCeruleum || prevBC != st.BagCeruleum || prevFC != st.FCCredits
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, false, err
+			return nil, false, err
 		}
 		if changed {
 			if _, err := dbTx.Exec(`
-				INSERT INTO stock_snapshots (captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits)
-				VALUES (?, ?, ?, ?, ?, ?, ?)
-			`, capturedAt, capturedBy, st.ChestMRM, st.BagMRM, st.ChestCeruleum, st.BagCeruleum, st.FCCredits); err != nil {
-				return 0, false, err
+				INSERT INTO stock_snapshots (fc_id, captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, s.FCID(), capturedAt, capturedBy, st.ChestMRM, st.BagMRM, st.ChestCeruleum, st.BagCeruleum, st.FCCredits); err != nil {
+				return nil, false, err
 			}
 			stockSaved = true
 		}
 	}
 
 	if err := dbTx.Commit(); err != nil {
-		return 0, false, err
+		return nil, false, err
 	}
-	return newVoyages, stockSaved, nil
+	return createdVoyages, stockSaved, nil
 }
 
-func voyageDedupeKey(slot domain.SubmarineSlot, name, route string) string {
-	parts := make([]string, 0, len(slot.LastLoot)+4)
+func voyageDedupeKey(fcID int64, slot domain.SubmarineSlot, name, route string) string {
+	parts := make([]string, 0, len(slot.LastLoot)+5)
 	parts = append(parts,
+		fmt.Sprintf("fc:%d", fcID),
 		fmt.Sprintf("slot:%d", slot.SlotIndex),
 		"name:"+name,
 		fmt.Sprintf("ret:%d", slot.ReturnTimeUnix),
@@ -1005,14 +1015,14 @@ func voyageDedupeKey(slot domain.SubmarineSlot, name, route string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ListSubmarines returns current slots 1..4.
+// ListSubmarines returns current slots 1..4 for the active FC.
 func (s *Store) ListSubmarines() ([]domain.SubmarineSlot, error) {
 	rows, err := s.sql.Query(`
 		SELECT slot_index, name, rank, build_code, route_code, return_time_unix,
 		       current_exp, next_level_exp, salvaged_accessories_gil, total_vendor_gil,
 		       est_gil_per_cycle, notes, updated_at
-		FROM submarines ORDER BY slot_index ASC
-	`)
+		FROM submarines WHERE fc_id = ? ORDER BY slot_index ASC
+	`, s.FCID())
 	if err != nil {
 		return nil, err
 	}
@@ -1041,8 +1051,8 @@ func (s *Store) LatestStockSnapshot() (*domain.StockSnapshot, error) {
 	var st domain.StockSnapshot
 	err := s.sql.QueryRow(`
 		SELECT id, captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits
-		FROM stock_snapshots ORDER BY id DESC LIMIT 1
-	`).Scan(&st.ID, &st.CapturedAt, &st.CapturedBy, &st.ChestMRM, &st.BagMRM, &st.ChestCeruleum, &st.BagCeruleum, &st.FCCredits)
+		FROM stock_snapshots WHERE fc_id = ? ORDER BY id DESC LIMIT 1
+	`, s.FCID()).Scan(&st.ID, &st.CapturedAt, &st.CapturedBy, &st.ChestMRM, &st.BagMRM, &st.ChestCeruleum, &st.BagCeruleum, &st.FCCredits)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1069,8 +1079,8 @@ func (s *Store) ListVoyages(limit int) ([]domain.VoyageRecord, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, slot_index, submarine_name, completed_at, return_time_unix,
 		       route_code, salvaged_accessories_gil, total_vendor_gil
-		FROM voyages ORDER BY id DESC LIMIT ?
-	`, limit)
+		FROM voyages WHERE fc_id = ? ORDER BY id DESC LIMIT ?
+	`, s.FCID(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1117,7 +1127,8 @@ func (s *Store) ListVoyages(limit int) ([]domain.VoyageRecord, error) {
 }
 
 // CreateAPIKey generates, hashes, and persists a scoped API key.
-func (s *Store) CreateAPIKey(label, scope string, now time.Time) (rec domain.APIKeyRecord, plaintext string, err error) {
+// Pass fcID = 0 for a multi-FC key allowed to target any FC workspace.
+func (s *Store) CreateAPIKey(label, scope string, now time.Time, fcID ...int64) (rec domain.APIKeyRecord, plaintext string, err error) {
 	cleanLabel := strings.TrimSpace(label)
 	if cleanLabel == "" {
 		return rec, "", errors.New("label is required")
@@ -1125,21 +1136,29 @@ func (s *Store) CreateAPIKey(label, scope string, now time.Time) (rec domain.API
 	if !domain.ValidAPIKeyScope(scope) {
 		return rec, "", fmt.Errorf("invalid scope %q", scope)
 	}
+	targetFC := s.FCID()
+	if len(fcID) > 0 {
+		targetFC = fcID[0]
+		if targetFC < 0 {
+			targetFC = 0
+		}
+	}
 	key, prefix, hash, err := domain.GenerateAPIKey()
 	if err != nil {
 		return rec, "", err
 	}
 	createdAt := now.Format(time.RFC3339)
 	res, err := s.sql.Exec(`
-		INSERT INTO api_keys (label, scope, key_prefix, key_hash, created_at)
-		VALUES (?, ?, ?, ?, ?)
-	`, cleanLabel, scope, prefix, hash, createdAt)
+		INSERT INTO api_keys (fc_id, label, scope, key_prefix, key_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, targetFC, cleanLabel, scope, prefix, hash, createdAt)
 	if err != nil {
 		return rec, "", err
 	}
 	id, _ := res.LastInsertId()
 	return domain.APIKeyRecord{
 		ID:        id,
+		FCID:      targetFC,
 		Label:     cleanLabel,
 		Scope:     scope,
 		KeyPrefix: prefix,
@@ -1152,9 +1171,9 @@ func (s *Store) AuthenticateAPIKey(plaintext string, now time.Time) (*domain.API
 	hash := domain.HashAPIKey(plaintext)
 	var rec domain.APIKeyRecord
 	err := s.sql.QueryRow(`
-		SELECT id, label, scope, key_prefix, last_used_at, created_at, revoked_at
+		SELECT id, fc_id, label, scope, key_prefix, last_used_at, created_at, revoked_at
 		FROM api_keys WHERE key_hash = ?
-	`, hash).Scan(&rec.ID, &rec.Label, &rec.Scope, &rec.KeyPrefix, &rec.LastUsedAt, &rec.CreatedAt, &rec.RevokedAt)
+	`, hash).Scan(&rec.ID, &rec.FCID, &rec.Label, &rec.Scope, &rec.KeyPrefix, &rec.LastUsedAt, &rec.CreatedAt, &rec.RevokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -1171,7 +1190,7 @@ func (s *Store) AuthenticateAPIKey(plaintext string, now time.Time) (*domain.API
 // ListAPIKeys lists all API keys without hashes or secrets.
 func (s *Store) ListAPIKeys() ([]domain.APIKeyRecord, error) {
 	rows, err := s.sql.Query(`
-		SELECT id, label, scope, key_prefix, last_used_at, created_at, revoked_at
+		SELECT id, fc_id, label, scope, key_prefix, last_used_at, created_at, revoked_at
 		FROM api_keys ORDER BY id DESC
 	`)
 	if err != nil {
@@ -1183,7 +1202,7 @@ func (s *Store) ListAPIKeys() ([]domain.APIKeyRecord, error) {
 	out := []domain.APIKeyRecord{}
 	for rows.Next() {
 		var r domain.APIKeyRecord
-		if err := rows.Scan(&r.ID, &r.Label, &r.Scope, &r.KeyPrefix, &r.LastUsedAt, &r.CreatedAt, &r.RevokedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.FCID, &r.Label, &r.Scope, &r.KeyPrefix, &r.LastUsedAt, &r.CreatedAt, &r.RevokedAt); err != nil {
 			return nil, err
 		}
 		r.LastUsedAt = domain.NormalizeTimestampToLocation(r.LastUsedAt, loc)
@@ -1207,12 +1226,12 @@ func (s *Store) RevokeAPIKey(id int64, now time.Time) error {
 	return nil
 }
 
-// ListWebhooks returns configured Discord webhooks with masked URLs (and raw URL for internal dispatch).
+// ListWebhooks returns configured Discord webhooks for the active FC with masked URLs.
 func (s *Store) ListWebhooks() ([]domain.WebhookEndpoint, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, name, url, notify_on_audit, notify_on_tx, notify_on_delta, min_delta_gil, notify_on_sub_return, created_at
-		FROM webhook_endpoints ORDER BY id DESC
-	`)
+		FROM webhook_endpoints WHERE fc_id = ? ORDER BY id DESC
+	`, s.FCID())
 	if err != nil {
 		return nil, err
 	}
@@ -1255,9 +1274,9 @@ func (s *Store) CreateWebhook(name, rawURL string, onAudit, onTx, onDelta bool, 
 	}
 	createdAt := now.Format(time.RFC3339)
 	res, err := s.sql.Exec(`
-		INSERT INTO webhook_endpoints (name, url, notify_on_audit, notify_on_tx, notify_on_delta, min_delta_gil, notify_on_sub_return, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, cleanName, cleanURL, boolInt(onAudit), boolInt(onTx), boolInt(onDelta), minDelta, boolInt(onSub), createdAt)
+		INSERT INTO webhook_endpoints (fc_id, name, url, notify_on_audit, notify_on_tx, notify_on_delta, min_delta_gil, notify_on_sub_return, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, s.FCID(), cleanName, cleanURL, boolInt(onAudit), boolInt(onTx), boolInt(onDelta), minDelta, boolInt(onSub), createdAt)
 	if err != nil {
 		return domain.WebhookEndpoint{}, err
 	}
@@ -1278,7 +1297,7 @@ func (s *Store) CreateWebhook(name, rawURL string, onAudit, onTx, onDelta bool, 
 
 // DeleteWebhook deletes a webhook endpoint by ID.
 func (s *Store) DeleteWebhook(id int64) error {
-	res, err := s.sql.Exec(`DELETE FROM webhook_endpoints WHERE id = ?`, id)
+	res, err := s.sql.Exec(`DELETE FROM webhook_endpoints WHERE id = ? AND fc_id = ?`, id, s.FCID())
 	if err != nil {
 		return err
 	}

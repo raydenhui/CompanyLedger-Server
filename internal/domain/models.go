@@ -1,38 +1,115 @@
 package domain
 
-// ModuleFlags toggles optional Web UI sections per Free Company.
+// ModuleFlags toggles optional Web UI sections and accounting features per Free Company.
 type ModuleFlags struct {
-	Submarines  bool `json:"submarines"`
-	Submissions bool `json:"submissions"`
-	Watchlist   bool `json:"watchlist"`
+	MemberBanking      bool `json:"member_banking"`
+	Withdrawals        bool `json:"withdrawals"`
+	MemberShares       bool `json:"member_shares"`
+	Submarines         bool `json:"submarines"`
+	Submissions        bool `json:"submissions"`
+	Watchlist          bool `json:"watchlist"`
+	ChestAudits        bool `json:"chest_audits"`
+	BalanceChart       bool `json:"balance_chart"`
+	ExpenseChart       bool `json:"expense_chart"`
+	WorkshopROI        bool `json:"workshop_roi"`
+	MemberDirectSubmit bool `json:"member_direct_submit"`
 }
 
-// FCSettings holds mutable per-FC display, module, and savings goal settings.
+// FCSettings holds mutable per-FC display, preset, privacy, telemetry, and module settings.
 type FCSettings struct {
-	FCName               string `json:"fc_name"`
-	World                string `json:"world"`
-	PublicReadOnly       bool   `json:"public_readonly"`
-	SavingsGoalName      string `json:"savings_goal_name"`
-	SavingsGoalGil       int64  `json:"savings_goal_gil"`
-	EnableSubmarines     bool   `json:"enable_submarines"`
-	EnableSubmissions    bool   `json:"enable_submissions"`
-	EnableWatchlist      bool   `json:"enable_watchlist"`
-	LowMRMThreshold      int    `json:"low_mrm_threshold"`
-	LowCeruleumThreshold int    `json:"low_ceruleum_threshold"`
+	ID                        int64  `json:"id"`
+	Slug                      string `json:"slug"`
+	FCGameID                  string `json:"fc_game_id"`
+	FCName                    string `json:"fc_name"`
+	World                     string `json:"world"`
+	Preset                    string `json:"preset"`
+	PublicReadOnly            bool   `json:"public_readonly"`
+	PrivacyMode               string `json:"privacy_mode"`
+	SavingsGoalName           string `json:"savings_goal_name"`
+	SavingsGoalGil            int64  `json:"savings_goal_gil"`
+	EnableMemberBanking       bool   `json:"enable_member_banking"`
+	EnableWithdrawals         bool   `json:"enable_withdrawals"`
+	EnableMemberShares        bool   `json:"enable_member_shares"`
+	EnableSubmarines          bool   `json:"enable_submarines"`
+	EnableSubmissions         bool   `json:"enable_submissions"`
+	EnableWatchlist           bool   `json:"enable_watchlist"`
+	EnableChestAudits         bool   `json:"enable_chest_audits"`
+	EnableBalanceChart        bool   `json:"enable_balance_chart"`
+	EnableExpenseChart        bool   `json:"enable_expense_chart"`
+	ShowWorkshopROI           bool   `json:"show_workshop_roi"`
+	MemberDirectSubmit        bool   `json:"member_direct_submit"`
+	RequireWithdrawalApproval bool   `json:"require_withdrawal_approval"`
+	AutoLogVoyageIncome       bool   `json:"auto_log_voyage_income"`
+	DeltaAutoAuditMode        string `json:"delta_auto_audit_mode"`
+	LowMRMThreshold           int    `json:"low_mrm_threshold"`
+	LowCeruleumThreshold      int    `json:"low_ceruleum_threshold"`
+	CreatedAt                 string `json:"created_at,omitempty"`
 }
 
 // SettingsUpdateRequest uses pointer fields so partial callers never clobber unset options.
 type SettingsUpdateRequest struct {
-	FCName               *string `json:"fc_name,omitempty"`
-	World                *string `json:"world,omitempty"`
-	PublicReadOnly       *bool   `json:"public_readonly,omitempty"`
-	SavingsGoalName      *string `json:"savings_goal_name,omitempty"`
-	SavingsGoalGil       *int64  `json:"savings_goal_gil,omitempty"`
-	EnableSubmarines     *bool   `json:"enable_submarines,omitempty"`
-	EnableSubmissions    *bool   `json:"enable_submissions,omitempty"`
-	EnableWatchlist      *bool   `json:"enable_watchlist,omitempty"`
-	LowMRMThreshold      *int    `json:"low_mrm_threshold,omitempty"`
-	LowCeruleumThreshold *int    `json:"low_ceruleum_threshold,omitempty"`
+	FCGameID                  *string `json:"fc_game_id,omitempty"`
+	FCName                    *string `json:"fc_name,omitempty"`
+	World                     *string `json:"world,omitempty"`
+	Preset                    *string `json:"preset,omitempty"`
+	ApplyPreset               *bool   `json:"apply_preset,omitempty"`
+	PublicReadOnly            *bool   `json:"public_readonly,omitempty"`
+	PrivacyMode               *string `json:"privacy_mode,omitempty"`
+	SavingsGoalName           *string `json:"savings_goal_name,omitempty"`
+	SavingsGoalGil            *int64  `json:"savings_goal_gil,omitempty"`
+	EnableMemberBanking       *bool   `json:"enable_member_banking,omitempty"`
+	EnableWithdrawals         *bool   `json:"enable_withdrawals,omitempty"`
+	EnableMemberShares        *bool   `json:"enable_member_shares,omitempty"`
+	EnableSubmarines          *bool   `json:"enable_submarines,omitempty"`
+	EnableSubmissions         *bool   `json:"enable_submissions,omitempty"`
+	EnableWatchlist           *bool   `json:"enable_watchlist,omitempty"`
+	EnableChestAudits         *bool   `json:"enable_chest_audits,omitempty"`
+	EnableBalanceChart        *bool   `json:"enable_balance_chart,omitempty"`
+	EnableExpenseChart        *bool   `json:"enable_expense_chart,omitempty"`
+	ShowWorkshopROI           *bool   `json:"show_workshop_roi,omitempty"`
+	MemberDirectSubmit        *bool   `json:"member_direct_submit,omitempty"`
+	RequireWithdrawalApproval *bool   `json:"require_withdrawal_approval,omitempty"`
+	AutoLogVoyageIncome       *bool   `json:"auto_log_voyage_income,omitempty"`
+	DeltaAutoAuditMode        *string `json:"delta_auto_audit_mode,omitempty"`
+	LowMRMThreshold           *int    `json:"low_mrm_threshold,omitempty"`
+	LowCeruleumThreshold      *int    `json:"low_ceruleum_threshold,omitempty"`
+}
+
+// FCWorkspaceSummary describes a Free Company workspace in multi-FC selectors.
+type FCWorkspaceSummary struct {
+	ID             int64  `json:"id"`
+	Slug           string `json:"slug"`
+	FCGameID       string `json:"fc_game_id,omitempty"`
+	FCName         string `json:"fc_name"`
+	World          string `json:"world"`
+	Preset         string `json:"preset"`
+	PublicReadOnly bool   `json:"public_readonly"`
+	PrivacyMode    string `json:"privacy_mode"`
+}
+
+// FCCategory is a configurable income or expense category belonging to one FC.
+type FCCategory struct {
+	ID               int64  `json:"id"`
+	FCID             int64  `json:"fc_id"`
+	Kind             string `json:"kind"`
+	Name             string `json:"name"`
+	IsWorkshopMetric bool   `json:"is_workshop_metric"`
+	Color            string `json:"color,omitempty"`
+	SortOrder        int    `json:"sort_order"`
+	IsArchived       bool   `json:"is_archived"`
+}
+
+// BudgetFund represents a configurable goal or fund card shown on the FC Overview.
+type BudgetFund struct {
+	ID              int64   `json:"id"`
+	FCID            int64   `json:"fc_id"`
+	Name            string  `json:"name"`
+	TargetGil       int64   `json:"target_gil"`
+	CategoryFilter  string  `json:"category_filter"`
+	Mode            string  `json:"mode"`
+	SortOrder       int     `json:"sort_order"`
+	CurrentGil      int64   `json:"current_gil"`
+	ProgressPercent float64 `json:"progress_percent"`
 }
 
 // User represents an authenticated Web UI account bound to an optional in-game character.
@@ -263,8 +340,15 @@ type BalancePoint struct {
 
 // OverviewResponse holds computed treasury KPIs and chart series.
 type OverviewResponse struct {
+	FCID                    int64                  `json:"fc_id"`
+	Slug                    string                 `json:"slug"`
 	FCName                  string                 `json:"fc_name"`
 	World                   string                 `json:"world"`
+	Preset                  string                 `json:"preset"`
+	PrivacyMode             string                 `json:"privacy_mode"`
+	Redacted                bool                   `json:"redacted,omitempty"`
+	AutoLogVoyageIncome     bool                   `json:"auto_log_voyage_income"`
+	DeltaAutoAuditMode      string                 `json:"delta_auto_audit_mode"`
 	TotalRecords            int                    `json:"total_records"`
 	LastTransactionDate     string                 `json:"last_transaction_date"`
 	TotalAssetsGil          int64                  `json:"total_assets_gil"`
@@ -287,6 +371,7 @@ type OverviewResponse struct {
 	SavingsGoalGil          int64                  `json:"savings_goal_gil"`
 	PendingSubmissionsCount int                    `json:"pending_submissions_count"`
 	Modules                 ModuleFlags            `json:"modules"`
+	BudgetFunds             []BudgetFund           `json:"budget_funds"`
 	LatestAudit             *ChestAudit            `json:"latest_audit"`
 	ExpenseBreakdown        []ExpenseBreakdownItem `json:"expense_breakdown"`
 	BalanceHistory          []BalancePoint         `json:"balance_history"`
@@ -315,8 +400,10 @@ type MembersResponse struct {
 }
 
 // APIKeyRecord stores scoped Bearer credentials (never exposes key hash).
+// FCID of 0 indicates a multi-FC key allowed to target any FC via headers/query.
 type APIKeyRecord struct {
 	ID         int64  `json:"id"`
+	FCID       int64  `json:"fc_id"`
 	Label      string `json:"label"`
 	Scope      string `json:"scope"`
 	KeyPrefix  string `json:"key_prefix"`

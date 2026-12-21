@@ -27,7 +27,7 @@ func setMetaTx(tx *sql.Tx, key, val string) error {
 	return err
 }
 
-func syncMemberDiscordTx(tx *sql.Tx, characterName, discordUserID, role, ts string) {
+func syncMemberDiscordTx(tx *sql.Tx, fcID int64, characterName, discordUserID, role, ts string) {
 	cleanChar := strings.TrimSpace(characterName)
 	if cleanChar == "" {
 		return
@@ -37,11 +37,11 @@ func syncMemberDiscordTx(tx *sql.Tx, characterName, discordUserID, role, ts stri
 		cleanRole = "member"
 	}
 	_, _ = tx.Exec(`
-		INSERT INTO members (character_name, discord_user_id, role, is_active, created_at)
-		VALUES (?, ?, ?, 1, ?)
-		ON CONFLICT(character_name) DO UPDATE SET
+		INSERT INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+		VALUES (?, ?, ?, ?, 1, ?)
+		ON CONFLICT(fc_id, character_name) DO UPDATE SET
 			discord_user_id = CASE WHEN excluded.discord_user_id <> '' THEN excluded.discord_user_id ELSE members.discord_user_id END
-	`, cleanChar, strings.TrimSpace(discordUserID), cleanRole, ts)
+	`, fcID, cleanChar, strings.TrimSpace(discordUserID), cleanRole, ts)
 }
 
 func checkDiscordIDAvailableTx(tx *sql.Tx, discordUserID, targetSubject string, targetUserID int64) error {
@@ -256,7 +256,7 @@ func (s *Store) ClaimDiscordLinkCode(code, discordUserID, discordUsername string
 			return domain.DiscordProfileResponse{}, err
 		}
 		charName, _ := getMetaTx(dbTx, "admin_character_name")
-		syncMemberDiscordTx(dbTx, charName, cleanID, "admin", now.Format(time.RFC3339))
+		syncMemberDiscordTx(dbTx, s.FCID(), charName, cleanID, "admin", now.Format(time.RFC3339))
 		out = domain.DiscordProfileResponse{
 			Bound:           true,
 			Subject:         "admin",
@@ -297,7 +297,7 @@ func (s *Store) ClaimDiscordLinkCode(code, discordUserID, discordUsername string
 			}
 			return domain.DiscordProfileResponse{}, err
 		}
-		syncMemberDiscordTx(dbTx, charName, cleanID, role, ts)
+		syncMemberDiscordTx(dbTx, s.FCID(), charName, cleanID, role, ts)
 		out = domain.DiscordProfileResponse{
 			Bound:           true,
 			Subject:         subject,
@@ -427,7 +427,7 @@ func (s *Store) SetUserDiscordBinding(userID int64, discordUserID, discordUserna
 		_, _ = dbTx.Exec(`UPDATE members SET discord_user_id = '' WHERE discord_user_id = ?`, prevID)
 	}
 	if cleanID != "" {
-		syncMemberDiscordTx(dbTx, charName, cleanID, role, ts)
+		syncMemberDiscordTx(dbTx, s.FCID(), charName, cleanID, role, ts)
 	}
 	if err := dbTx.Commit(); err != nil {
 		return domain.User{}, err
