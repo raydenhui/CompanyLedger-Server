@@ -68,11 +68,11 @@ func (s *Store) UpsertSubmarineSlot(slot int, req domain.SubmarineUpsertRequest,
 	updatedAt := s.formatNow(now)
 	_, err := s.sql.Exec(`
 		INSERT INTO submarines
-		(slot_index, name, rank, build_code, route_code, return_time_unix,
+		(fc_id, slot_index, name, rank, build_code, route_code, return_time_unix,
 		 current_exp, next_level_exp, salvaged_accessories_gil, total_vendor_gil,
 		 est_gil_per_cycle, notes, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?)
-		ON CONFLICT(slot_index) DO UPDATE SET
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?)
+		ON CONFLICT(fc_id, slot_index) DO UPDATE SET
 			name = excluded.name,
 			rank = excluded.rank,
 			build_code = excluded.build_code,
@@ -81,7 +81,7 @@ func (s *Store) UpsertSubmarineSlot(slot int, req domain.SubmarineUpsertRequest,
 			est_gil_per_cycle = CASE WHEN excluded.est_gil_per_cycle > 0 THEN excluded.est_gil_per_cycle ELSE submarines.est_gil_per_cycle END,
 			notes = excluded.notes,
 			updated_at = excluded.updated_at
-	`, slot, name, rank, build, route, retUnix, req.EstGilPerCycle, notes, updatedAt)
+	`, s.FCID(), slot, name, rank, build, route, retUnix, req.EstGilPerCycle, notes, updatedAt)
 	if err != nil {
 		return domain.SubmarineSlot{}, err
 	}
@@ -103,7 +103,7 @@ func (s *Store) DeleteSubmarineSlot(slot int) error {
 	if slot < 1 || slot > 4 {
 		return errors.New("slot must be between 1 and 4")
 	}
-	res, err := s.sql.Exec(`DELETE FROM submarines WHERE slot_index = ?`, slot)
+	res, err := s.sql.Exec(`DELETE FROM submarines WHERE fc_id = ? AND slot_index = ?`, s.FCID(), slot)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (s *Store) RecordManualVoyage(slot int, req domain.ManualVoyageRequest, act
 	}
 
 	var existingName, existingRoute string
-	err := s.sql.QueryRow(`SELECT name, route_code FROM submarines WHERE slot_index = ?`, slot).Scan(&existingName, &existingRoute)
+	err := s.sql.QueryRow(`SELECT name, route_code FROM submarines WHERE fc_id = ? AND slot_index = ?`, s.FCID(), slot).Scan(&existingName, &existingRoute)
 	if errors.Is(err, sql.ErrNoRows) {
 		existingName = fmt.Sprintf("Sub %d", slot)
 		existingRoute = "-"
@@ -161,8 +161,8 @@ func (s *Store) RecordManualVoyage(slot int, req domain.ManualVoyageRequest, act
 		nextRet = now.Unix() + int64(req.NextDurationMinutes)*60
 	}
 
-	dedupeRaw := fmt.Sprintf("manual|%d|%s|%s|%d|%d|%d|%s",
-		slot, existingName, route, now.UnixNano(), req.SalvagedAccessoriesGil, totalVendor, lootSummary)
+	dedupeRaw := fmt.Sprintf("manual|fc%d|%d|%s|%s|%d|%d|%d|%s",
+		s.FCID(), slot, existingName, route, now.UnixNano(), req.SalvagedAccessoriesGil, totalVendor, lootSummary)
 	sum := sha256.Sum256([]byte(dedupeRaw))
 	dedupeKey := hex.EncodeToString(sum[:])
 
@@ -174,28 +174,28 @@ func (s *Store) RecordManualVoyage(slot int, req domain.ManualVoyageRequest, act
 
 	_, err = dbTx.Exec(`
 		INSERT INTO submarines
-		(slot_index, name, rank, build_code, route_code, return_time_unix,
+		(fc_id, slot_index, name, rank, build_code, route_code, return_time_unix,
 		 current_exp, next_level_exp, salvaged_accessories_gil, total_vendor_gil,
 		 est_gil_per_cycle, notes, updated_at)
-		VALUES (?, ?, 0, '-', ?, ?, 0, 0, ?, ?, ?, '', ?)
-		ON CONFLICT(slot_index) DO UPDATE SET
+		VALUES (?, ?, ?, 0, '-', ?, ?, 0, 0, ?, ?, ?, '', ?)
+		ON CONFLICT(fc_id, slot_index) DO UPDATE SET
 			route_code = excluded.route_code,
 			return_time_unix = ?,
 			salvaged_accessories_gil = excluded.salvaged_accessories_gil,
 			total_vendor_gil = excluded.total_vendor_gil,
 			est_gil_per_cycle = CASE WHEN excluded.est_gil_per_cycle > 0 THEN excluded.est_gil_per_cycle ELSE submarines.est_gil_per_cycle END,
 			updated_at = excluded.updated_at
-	`, slot, existingName, route, nextRet, req.SalvagedAccessoriesGil, totalVendor, totalVendor, ts, nextRet)
+	`, s.FCID(), slot, existingName, route, nextRet, req.SalvagedAccessoriesGil, totalVendor, totalVendor, ts, nextRet)
 	if err != nil {
 		return domain.VoyageRecord{}, nil, err
 	}
 
 	res, err := dbTx.Exec(`
 		INSERT INTO voyages
-		(slot_index, submarine_name, completed_at, return_time_unix, route_code,
+		(fc_id, slot_index, submarine_name, completed_at, return_time_unix, route_code,
 		 salvaged_accessories_gil, total_vendor_gil, dedupe_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, slot, existingName, ts, retUnix, route, req.SalvagedAccessoriesGil, totalVendor, dedupeKey)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, s.FCID(), slot, existingName, ts, retUnix, route, req.SalvagedAccessoriesGil, totalVendor, dedupeKey)
 	if err != nil {
 		return domain.VoyageRecord{}, nil, err
 	}
@@ -241,7 +241,7 @@ func (s *Store) RecordManualVoyage(slot int, req domain.ManualVoyageRequest, act
 		}
 		norm, nerr := domain.NormalizeTransaction(domain.TransactionCreateRequest{
 			Kind:      "income",
-			Category:  "Submarine / Workshop",
+			Category:  s.PrimaryWorkshopIncomeCategory(),
 			AmountGil: totalVendor,
 			Details:   details,
 			Source:    "web",
@@ -306,9 +306,9 @@ func (s *Store) RecordManualStock(req domain.ManualStockRequest, actor string, n
 	ts := s.formatNow(now)
 
 	res, err := s.sql.Exec(`
-		INSERT INTO stock_snapshots (captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, ts, capturedBy, chestMRM, bagMRM, chestCer, bagCer, fcCredits)
+		INSERT INTO stock_snapshots (fc_id, captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, s.FCID(), ts, capturedBy, chestMRM, bagMRM, chestCer, bagCer, fcCredits)
 	if err != nil {
 		return domain.StockSnapshot{}, nil, err
 	}
@@ -363,11 +363,11 @@ func (s *Store) CreateSubmission(userID int64, submitterName string, tx domain.T
 	defer func() { _ = dbTx.Rollback() }()
 
 	if tx.Kind == "withdrawal" {
-		netBal, err := memberDepositBalanceTx(dbTx, tx.MemberName, 0)
+		netBal, err := memberDepositBalanceTx(dbTx, s.FCID(), tx.MemberName, 0)
 		if err != nil {
 			return domain.PendingSubmission{}, err
 		}
-		pendW, err := pendingWithdrawalTotalTx(dbTx, tx.MemberName)
+		pendW, err := pendingWithdrawalTotalTx(dbTx, s.FCID(), tx.MemberName)
 		if err != nil {
 			return domain.PendingSubmission{}, err
 		}
@@ -379,10 +379,10 @@ func (s *Store) CreateSubmission(userID int64, submitterName string, tx domain.T
 
 	res, err := dbTx.Exec(`
 		INSERT INTO pending_submissions
-		(submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
+		(fc_id, submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
 		 amount_gil, no_interest_days, details, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)
-	`, userID, strings.TrimSpace(submitterName), tx.TxDate, tx.Kind, tx.Category, tx.Scope,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)
+	`, s.FCID(), userID, strings.TrimSpace(submitterName), tx.TxDate, tx.Kind, tx.Category, tx.Scope,
 		tx.MemberName, tx.AmountGil, tx.Details, ts)
 	if err != nil {
 		return domain.PendingSubmission{}, err
@@ -401,8 +401,8 @@ func (s *Store) getSubmissionByID(id int64) (domain.PendingSubmission, error) {
 		SELECT id, submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
 		       amount_gil, details, status, reviewed_by, reviewed_at, review_note,
 		       approved_transaction_id, created_at
-		FROM pending_submissions WHERE id = ?
-	`, id).Scan(
+		FROM pending_submissions WHERE id = ? AND fc_id = ?
+	`, id, s.FCID()).Scan(
 		&p.ID, &p.SubmittedByUserID, &p.SubmittedByName, &p.TxDate, &p.Kind, &p.Category,
 		&p.Scope, &p.MemberName, &p.AmountGil, &p.Details, &p.Status,
 		&p.ReviewedBy, &p.ReviewedAt, &p.ReviewNote, &approvedID, &p.CreatedAt,
@@ -425,8 +425,8 @@ func (s *Store) getSubmissionByID(id int64) (domain.PendingSubmission, error) {
 
 // ListSubmissions lists player submissions filtered by status and optional submitter user ID.
 func (s *Store) ListSubmissions(statusFilter string, onlyUserID int64) ([]domain.PendingSubmission, error) {
-	where := []string{}
-	args := []any{}
+	where := []string{"fc_id = ?"}
+	args := []any{s.FCID()}
 	if statusFilter != "" && statusFilter != "all" {
 		where = append(where, "status = ?")
 		args = append(args, statusFilter)
@@ -477,7 +477,7 @@ func (s *Store) ListSubmissions(statusFilter string, onlyUserID int64) ([]domain
 // CountPendingSubmissions counts open pending player submissions.
 func (s *Store) CountPendingSubmissions() (int, error) {
 	var count int
-	err := s.sql.QueryRow(`SELECT COUNT(1) FROM pending_submissions WHERE status = 'pending'`).Scan(&count)
+	err := s.sql.QueryRow(`SELECT COUNT(1) FROM pending_submissions WHERE fc_id = ? AND status = 'pending'`, s.FCID()).Scan(&count)
 	return count, err
 }
 
@@ -493,8 +493,8 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 	err = dbTx.QueryRow(`
 		SELECT id, submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope,
 		       member_name, amount_gil, details, status, created_at
-		FROM pending_submissions WHERE id = ?
-	`, id).Scan(
+		FROM pending_submissions WHERE id = ? AND fc_id = ?
+	`, id, s.FCID()).Scan(
 		&p.ID, &p.SubmittedByUserID, &p.SubmittedByName, &p.TxDate, &p.Kind, &p.Category,
 		&p.Scope, &p.MemberName, &p.AmountGil, &p.Details, &p.Status, &p.CreatedAt,
 	)
@@ -523,7 +523,7 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 	}
 
 	if norm.Kind == "withdrawal" {
-		avail, err := memberDepositBalanceTx(dbTx, norm.MemberName, 0)
+		avail, err := memberDepositBalanceTx(dbTx, s.FCID(), norm.MemberName, 0)
 		if err != nil {
 			return domain.PendingSubmission{}, domain.Transaction{}, err
 		}
@@ -534,10 +534,10 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 
 	txRes, err := dbTx.Exec(`
 		INSERT INTO transactions
-		(tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
+		(fc_id, tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		 asset_impact_gil, no_interest_days, details, source, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
-	`, norm.TxDate, norm.Kind, norm.Category, norm.Scope, norm.MemberName, norm.AmountGil,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+	`, s.FCID(), norm.TxDate, norm.Kind, norm.Category, norm.Scope, norm.MemberName, norm.AmountGil,
 		norm.ChestFlowGil, norm.AssetImpactGil, norm.Details,
 		norm.Source, norm.CreatedBy, norm.CreatedAt)
 	if err != nil {
@@ -548,17 +548,17 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 
 	if norm.MemberName != "" {
 		_, _ = dbTx.Exec(`
-			INSERT OR IGNORE INTO members (character_name, discord_user_id, role, is_active, created_at)
-			VALUES (?, '', 'member', 1, ?)
-		`, norm.MemberName, norm.CreatedAt)
+			INSERT OR IGNORE INTO members (fc_id, character_name, discord_user_id, role, is_active, created_at)
+			VALUES (?, ?, '', 'member', 1, ?)
+		`, s.FCID(), norm.MemberName, norm.CreatedAt)
 	}
 
 	ts := s.formatNow(now)
 	res, err := dbTx.Exec(`
 		UPDATE pending_submissions
 		SET status = 'approved', reviewed_by = ?, reviewed_at = ?, approved_transaction_id = ?
-		WHERE id = ? AND status = 'pending'
-	`, strings.TrimSpace(reviewer), ts, txID, id)
+		WHERE id = ? AND fc_id = ? AND status = 'pending'
+	`, strings.TrimSpace(reviewer), ts, txID, id, s.FCID())
 	if err != nil {
 		return domain.PendingSubmission{}, domain.Transaction{}, err
 	}
@@ -598,8 +598,8 @@ func (s *Store) RejectSubmission(id int64, reviewer, note string, now time.Time)
 	res, err := s.sql.Exec(`
 		UPDATE pending_submissions
 		SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, review_note = ?
-		WHERE id = ? AND status = 'pending'
-	`, strings.TrimSpace(reviewer), ts, strings.TrimSpace(note), id)
+		WHERE id = ? AND fc_id = ? AND status = 'pending'
+	`, strings.TrimSpace(reviewer), ts, strings.TrimSpace(note), id, s.FCID())
 	if err != nil {
 		return domain.PendingSubmission{}, err
 	}
@@ -620,7 +620,7 @@ func (s *Store) DeleteSubmission(id int64, callerUserID int64, isOfficer bool) e
 			return ErrConflict
 		}
 	}
-	res, err := s.sql.Exec(`DELETE FROM pending_submissions WHERE id = ?`, id)
+	res, err := s.sql.Exec(`DELETE FROM pending_submissions WHERE id = ? AND fc_id = ?`, id, s.FCID())
 	if err != nil {
 		return err
 	}
@@ -635,8 +635,9 @@ func (s *Store) ListResources() ([]domain.ChestResource, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, name, category, quantity, target_quantity, unit, chest_tab, notes, updated_by, updated_at
 		FROM chest_resources
+		WHERE fc_id = ?
 		ORDER BY category ASC, name COLLATE NOCASE ASC
-	`)
+	`, s.FCID())
 	if err != nil {
 		return nil, err
 	}
@@ -685,9 +686,9 @@ func (s *Store) UpsertResource(res domain.ChestResource, actor string, now time.
 	cleanActor := strings.TrimSpace(actor)
 
 	_, err := s.sql.Exec(`
-		INSERT INTO chest_resources (name, category, quantity, target_quantity, unit, chest_tab, notes, updated_by, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(name) DO UPDATE SET
+		INSERT INTO chest_resources (fc_id, name, category, quantity, target_quantity, unit, chest_tab, notes, updated_by, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(fc_id, name) DO UPDATE SET
 			category = excluded.category,
 			quantity = excluded.quantity,
 			target_quantity = excluded.target_quantity,
@@ -696,7 +697,7 @@ func (s *Store) UpsertResource(res domain.ChestResource, actor string, now time.
 			notes = excluded.notes,
 			updated_by = excluded.updated_by,
 			updated_at = excluded.updated_at
-	`, name, cat, qty, target, unit, strings.TrimSpace(res.ChestTab), strings.TrimSpace(res.Notes), cleanActor, ts)
+	`, s.FCID(), name, cat, qty, target, unit, strings.TrimSpace(res.ChestTab), strings.TrimSpace(res.Notes), cleanActor, ts)
 	if err != nil {
 		return domain.ChestResource{}, err
 	}
@@ -704,8 +705,8 @@ func (s *Store) UpsertResource(res domain.ChestResource, actor string, now time.
 	var out domain.ChestResource
 	err = s.sql.QueryRow(`
 		SELECT id, name, category, quantity, target_quantity, unit, chest_tab, notes, updated_by, updated_at
-		FROM chest_resources WHERE name = ? LIMIT 1
-	`, name).Scan(
+		FROM chest_resources WHERE fc_id = ? AND name = ? LIMIT 1
+	`, s.FCID(), name).Scan(
 		&out.ID, &out.Name, &out.Category, &out.Quantity, &out.TargetQuantity,
 		&out.Unit, &out.ChestTab, &out.Notes, &out.UpdatedBy, &out.UpdatedAt,
 	)
@@ -729,8 +730,8 @@ func (s *Store) UpdateResource(
 	var cur domain.ChestResource
 	err := s.sql.QueryRow(`
 		SELECT id, name, category, quantity, target_quantity, unit, chest_tab, notes, updated_by, updated_at
-		FROM chest_resources WHERE id = ?
-	`, id).Scan(
+		FROM chest_resources WHERE id = ? AND fc_id = ?
+	`, id, s.FCID()).Scan(
 		&cur.ID, &cur.Name, &cur.Category, &cur.Quantity, &cur.TargetQuantity,
 		&cur.Unit, &cur.ChestTab, &cur.Notes, &cur.UpdatedBy, &cur.UpdatedAt,
 	)
@@ -773,8 +774,8 @@ func (s *Store) UpdateResource(
 	_, err = s.sql.Exec(`
 		UPDATE chest_resources
 		SET name = ?, category = ?, quantity = ?, target_quantity = ?, unit = ?, chest_tab = ?, notes = ?, updated_by = ?, updated_at = ?
-		WHERE id = ?
-	`, cur.Name, cur.Category, cur.Quantity, cur.TargetQuantity, cur.Unit, cur.ChestTab, cur.Notes, strings.TrimSpace(actor), ts, id)
+		WHERE id = ? AND fc_id = ?
+	`, cur.Name, cur.Category, cur.Quantity, cur.TargetQuantity, cur.Unit, cur.ChestTab, cur.Notes, strings.TrimSpace(actor), ts, id, s.FCID())
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return domain.ChestResource{}, ErrConflict
@@ -788,7 +789,7 @@ func (s *Store) UpdateResource(
 
 // DeleteResource removes a chest resource entry by ID.
 func (s *Store) DeleteResource(id int64) error {
-	res, err := s.sql.Exec(`DELETE FROM chest_resources WHERE id = ?`, id)
+	res, err := s.sql.Exec(`DELETE FROM chest_resources WHERE id = ? AND fc_id = ?`, id, s.FCID())
 	if err != nil {
 		return err
 	}
@@ -885,8 +886,8 @@ func (s *Store) ImportLocalBackup(req domain.LocalBackupImportRequest, actor str
 		}
 		var exists int
 		if err := s.sql.QueryRow(`
-			SELECT COUNT(1) FROM chest_audits WHERE audited_at = ? AND actual_gil = ? AND audited_by = ?
-		`, auditedAt, a.ActualGil, auditedBy).Scan(&exists); err == nil && exists > 0 {
+			SELECT COUNT(1) FROM chest_audits WHERE fc_id = ? AND audited_at = ? AND actual_gil = ? AND audited_by = ?
+		`, s.FCID(), auditedAt, a.ActualGil, auditedBy).Scan(&exists); err == nil && exists > 0 {
 			skipped++
 			continue
 		}
@@ -913,16 +914,18 @@ func (s *Store) ImportLocalBackup(req domain.LocalBackupImportRequest, actor str
 	for _, v := range req.Voyages {
 		dkey := strings.TrimSpace(v.DedupeKey)
 		if dkey == "" {
-			sum := sha256.Sum256([]byte(fmt.Sprintf("localv|%d|%s|%d|%s|%d", v.SlotIndex, v.SubmarineName, v.ReturnTimeUnix, v.RouteCode, v.TotalVendorGil)))
+			sum := sha256.Sum256([]byte(fmt.Sprintf("localv|fc%d|%d|%s|%d|%s|%d", s.FCID(), v.SlotIndex, v.SubmarineName, v.ReturnTimeUnix, v.RouteCode, v.TotalVendorGil)))
 			dkey = hex.EncodeToString(sum[:])
+		} else {
+			dkey = fmt.Sprintf("fc%d:%s", s.FCID(), dkey)
 		}
 		completedAt := domain.FormatServerTimestamp(v.CompletedAtUtc, now)
 		res, err := dbTx.Exec(`
 			INSERT OR IGNORE INTO voyages
-			(slot_index, submarine_name, completed_at, return_time_unix, route_code,
+			(fc_id, slot_index, submarine_name, completed_at, return_time_unix, route_code,
 			 salvaged_accessories_gil, total_vendor_gil, dedupe_key)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, v.SlotIndex, strings.TrimSpace(v.SubmarineName), completedAt, v.ReturnTimeUnix,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, s.FCID(), v.SlotIndex, strings.TrimSpace(v.SubmarineName), completedAt, v.ReturnTimeUnix,
 			strings.TrimSpace(v.RouteCode), v.SalvagedAccessoriesGil, v.TotalVendorGil, dkey)
 		if err != nil {
 			skipped++
@@ -949,14 +952,14 @@ func (s *Store) ImportLocalBackup(req domain.LocalBackupImportRequest, actor str
 	for _, st := range req.StockHistory {
 		capturedAt := domain.FormatServerTimestamp(st.CapturedAtUtc, now)
 		var exists int
-		_ = dbTx.QueryRow(`SELECT COUNT(1) FROM stock_snapshots WHERE captured_at = ?`, capturedAt).Scan(&exists)
+		_ = dbTx.QueryRow(`SELECT COUNT(1) FROM stock_snapshots WHERE fc_id = ? AND captured_at = ?`, s.FCID(), capturedAt).Scan(&exists)
 		if exists > 0 {
 			continue
 		}
 		_, _ = dbTx.Exec(`
-			INSERT INTO stock_snapshots (captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits)
-			VALUES (?, ?, ?, ?, ?, ?, 0)
-		`, capturedAt, actor, st.ChestMrm, st.BagMrm, st.ChestCeruleum, st.BagCeruleum)
+			INSERT INTO stock_snapshots (fc_id, captured_at, captured_by, chest_mrm, bag_mrm, chest_ceruleum, bag_ceruleum, fc_credits)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+		`, s.FCID(), capturedAt, actor, st.ChestMrm, st.BagMrm, st.ChestCeruleum, st.BagCeruleum)
 	}
 
 	if err := dbTx.Commit(); err != nil {

@@ -10,10 +10,34 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store wraps the embedded SQLite database handle.
+// Store wraps the embedded SQLite database handle, optionally scoped to one Free Company ID.
 type Store struct {
-	sql *sql.DB
-	loc *time.Location
+	sql  *sql.DB
+	loc  *time.Location
+	fcID int64
+}
+
+// FCID returns the active Free Company workspace ID for this handle (defaults to 1).
+func (s *Store) FCID() int64 {
+	if s != nil && s.fcID > 0 {
+		return s.fcID
+	}
+	return 1
+}
+
+// ForFC returns a shallow Store view scoped to the specified Free Company ID.
+func (s *Store) ForFC(fcID int64) *Store {
+	if s == nil {
+		return nil
+	}
+	if fcID <= 0 {
+		fcID = 1
+	}
+	return &Store{
+		sql:  s.sql,
+		loc:  s.loc,
+		fcID: fcID,
+	}
 }
 
 // SetLocation configures the timezone used to format timestamps read from the database.

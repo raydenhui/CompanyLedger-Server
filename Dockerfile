@@ -8,7 +8,8 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY web ./web
 
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/companyledger-server ./cmd/server
+ARG VERSION=1.0.0
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION#v}" -o /out/companyledger-server ./cmd/server
 
 FROM alpine:3.21
 

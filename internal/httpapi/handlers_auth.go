@@ -50,11 +50,6 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read server state")
 		return
 	}
-	settings, err := s.store.GetSettings()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to read settings")
-		return
-	}
 	inviteCode, err := s.store.GetInviteCode()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read registration settings")
@@ -64,11 +59,41 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		authCtx = AuthContext{}
 	}
+	fcID, settings, resCode, _ := s.resolveRequestedFC(r, authCtx)
+	if resCode != 0 {
+		fcID, _ = s.store.ResolveFCID("", "")
+		settings, err = s.store.GetFCByID(fcID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read settings")
+			return
+		}
+	}
+	fcStore := s.store.ForFC(fcID)
 	now := s.now()
+
+	fcs := []domain.FCWorkspaceSummary{}
+	if allFCs, ferr := s.store.ListFCs(); ferr == nil {
+		if authCtx.Authenticated {
+			fcs = allFCs
+		} else {
+			for _, fc := range allFCs {
+				if fc.PublicReadOnly {
+					fcs = append(fcs, fc)
+				}
+			}
+		}
+	}
+
+	categories := []domain.FCCategory{}
+	if authCtx.Authenticated || settings.PublicReadOnly {
+		if cats, cerr := fcStore.ListCategories(false); cerr == nil {
+			categories = cats
+		}
+	}
 
 	pendingCount := 0
 	if authCtx.Authenticated && (authCtx.Role == "admin" || authCtx.Role == "officer") && settings.EnableSubmissions {
-		if cnt, cerr := s.store.CountPendingSubmissions(); cerr == nil {
+		if cnt, cerr := fcStore.CountPendingSubmissions(); cerr == nil {
 			pendingCount = cnt
 		}
 	}
@@ -84,8 +109,17 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"character_name":            authCtx.CharacterName,
 		"discord_user_id":           authCtx.DiscordUserID,
 		"discord_username":          authCtx.DiscordUsername,
+		"active_fc_id":              settings.ID,
+		"slug":                      settings.Slug,
+		"fc_game_id":                settings.FCGameID,
 		"fc_name":                   settings.FCName,
 		"world":                     settings.World,
+		"preset":                    settings.Preset,
+		"privacy_mode":              settings.PrivacyMode,
+		"auto_log_voyage_income":    settings.AutoLogVoyageIncome,
+		"delta_auto_audit_mode":     settings.DeltaAutoAuditMode,
+		"fcs":                       fcs,
+		"categories":                categories,
 		"discord_oauth_enabled":     s.cfg.DiscordEnabled(),
 		"public_readonly":           settings.PublicReadOnly,
 		"registration_enabled":      inviteCode != "",
@@ -94,14 +128,10 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"low_mrm_threshold":         settings.LowMRMThreshold,
 		"low_ceruleum_threshold":    settings.LowCeruleumThreshold,
 		"pending_submissions_count": pendingCount,
-		"modules": domain.ModuleFlags{
-			Submarines:  settings.EnableSubmarines,
-			Submissions: settings.EnableSubmissions,
-			Watchlist:   settings.EnableWatchlist,
-		},
-		"server_time":      now.Format(time.RFC3339),
-		"server_time_unix": now.Unix(),
-		"server_tz":        formatServerTZ(now),
+		"modules":                   domain.ModuleFlagsFromSettings(settings),
+		"server_time":               now.Format(time.RFC3339),
+		"server_time_unix":          now.Unix(),
+		"server_tz":                 formatServerTZ(now),
 	})
 }
 
@@ -124,6 +154,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		FCName   string `json:"fc_name"`
 		World    string `json:"world"`
+		Preset   string `json:"preset"`
 	}
 	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
 		writeError(w, status, err.Error())
@@ -150,6 +181,13 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.TrimSpace(req.World) != "" {
 			cur.World = strings.TrimSpace(req.World)
+		}
+		preset := strings.TrimSpace(req.Preset)
+		if preset == "" {
+			preset = domain.PresetSimpleTreasury
+		}
+		if domain.ValidPreset(preset) {
+			_ = domain.ApplyPreset(&cur, preset)
 		}
 		cur, _ = s.store.UpdateSettings(cur)
 	}
@@ -567,6 +605,17 @@ func (s *Server) handleDiscordLogin(w http.ResponseWriter, r *http.Request) {
 		Secure:   s.isHTTPS(r),
 		MaxAge:   300,
 	})
+	if inv := strings.TrimSpace(r.URL.Query().Get("invite")); inv != "" && len(inv) <= 64 {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "cl_oauth_invite",
+			Value:    inv,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   s.isHTTPS(r),
+			MaxAge:   300,
+		})
+	}
 	params := url.Values{
 		"client_id":     {s.cfg.DiscordClientID},
 		"redirect_uri":  {s.discordRedirectURI(r)},
@@ -722,6 +771,61 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 		displayName = member.CharacterName
 	}
 
+	inviteCookieVal := ""
+	if ic, ierr := r.Cookie("cl_oauth_invite"); ierr == nil {
+		inviteCookieVal = strings.TrimSpace(ic.Value)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "cl_oauth_invite",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isHTTPS(r),
+		MaxAge:   -1,
+	})
+	if role == "" && inviteCookieVal != "" {
+		if expectedCode, err := s.store.GetInviteCode(); err == nil && expectedCode != "" {
+			gotSum := sha256.Sum256([]byte(inviteCookieVal))
+			expSum := sha256.Sum256([]byte(expectedCode))
+			if subtle.ConstantTimeCompare(gotSum[:], expSum[:]) == 1 {
+				suffix := du.ID
+				if len(suffix) > 6 {
+					suffix = suffix[len(suffix)-6:]
+				}
+				baseHandle := domain.SlugifyFC(du.Username)
+				baseHandle = strings.ReplaceAll(baseHandle, "-", "_")
+				if len(baseHandle) < 3 {
+					baseHandle = "discord"
+				}
+				if len(baseHandle) > 20 {
+					baseHandle = baseHandle[:20]
+				}
+				uname := fmt.Sprintf("%s_%s", baseHandle, suffix)
+				randPw, _ := domain.GenerateRandomHex(24)
+				pwHash, herr := domain.HashPassword(randPw)
+				if herr == nil {
+					if created, cerr := s.store.CreateUser(uname, pwHash, displayName, "member", s.now()); cerr == nil {
+						_, _ = s.store.SetUserDiscordBinding(created.ID, du.ID, du.Username, s.now())
+						if err := s.setSessionCookie(w, r, domain.SessionClaims{
+							Subject:      fmt.Sprintf("user:%d", created.ID),
+							UserID:       created.ID,
+							Username:     created.Username,
+							Role:         created.Role,
+							Name:         displayName,
+							TokenVersion: created.SessionVersion,
+						}); err != nil {
+							writeError(w, http.StatusInternalServerError, "session error")
+							return
+						}
+						http.Redirect(w, r, "/", http.StatusFound)
+						return
+					}
+				}
+			}
+		}
+	}
+
 	if role == "" {
 		writeError(w, http.StatusForbidden, "your discord account is not linked to an active fc member")
 		return
@@ -739,7 +843,7 @@ func (s *Server) handleDiscordCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.store.GetSettings()
+	settings, err := s.fcStore(r).GetSettings()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load settings")
 		return
@@ -753,10 +857,30 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
-	cur, err := s.store.GetSettings()
+	fcStore := s.fcStore(r)
+	cur, err := fcStore.GetSettings()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load settings")
 		return
+	}
+	if in.ApplyPreset != nil && *in.ApplyPreset && in.Preset != nil {
+		if err := domain.ApplyPreset(&cur, *in.Preset); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else if in.Preset != nil {
+		if !domain.ValidPreset(*in.Preset) {
+			writeError(w, http.StatusBadRequest, "invalid management preset")
+			return
+		}
+		cur.Preset = strings.ToLower(strings.TrimSpace(*in.Preset))
+	}
+	if in.FCGameID != nil {
+		if utf8.RuneCountInString(strings.TrimSpace(*in.FCGameID)) > 64 {
+			writeError(w, http.StatusBadRequest, "fc_game_id must be at most 64 characters")
+			return
+		}
+		cur.FCGameID = strings.TrimSpace(*in.FCGameID)
 	}
 	if in.FCName != nil {
 		if utf8.RuneCountInString(strings.TrimSpace(*in.FCName)) > 80 {
@@ -775,6 +899,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if in.PublicReadOnly != nil {
 		cur.PublicReadOnly = *in.PublicReadOnly
 	}
+	if in.PrivacyMode != nil {
+		if !domain.ValidPrivacyMode(*in.PrivacyMode) {
+			writeError(w, http.StatusBadRequest, "invalid privacy_mode")
+			return
+		}
+		cur.PrivacyMode = strings.ToLower(strings.TrimSpace(*in.PrivacyMode))
+	}
 	if in.SavingsGoalName != nil {
 		if utf8.RuneCountInString(strings.TrimSpace(*in.SavingsGoalName)) > 80 {
 			writeError(w, http.StatusBadRequest, "savings_goal_name must be at most 80 characters")
@@ -789,6 +920,15 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.SavingsGoalGil = *in.SavingsGoalGil
 	}
+	if in.EnableMemberBanking != nil {
+		cur.EnableMemberBanking = *in.EnableMemberBanking
+	}
+	if in.EnableWithdrawals != nil {
+		cur.EnableWithdrawals = *in.EnableWithdrawals
+	}
+	if in.EnableMemberShares != nil {
+		cur.EnableMemberShares = *in.EnableMemberShares
+	}
 	if in.EnableSubmarines != nil {
 		cur.EnableSubmarines = *in.EnableSubmarines
 	}
@@ -798,14 +938,46 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if in.EnableWatchlist != nil {
 		cur.EnableWatchlist = *in.EnableWatchlist
 	}
+	if in.EnableChestAudits != nil {
+		cur.EnableChestAudits = *in.EnableChestAudits
+	}
+	if in.EnableBalanceChart != nil {
+		cur.EnableBalanceChart = *in.EnableBalanceChart
+	}
+	if in.EnableExpenseChart != nil {
+		cur.EnableExpenseChart = *in.EnableExpenseChart
+	}
+	if in.ShowWorkshopROI != nil {
+		cur.ShowWorkshopROI = *in.ShowWorkshopROI
+	}
+	if in.MemberDirectSubmit != nil {
+		cur.MemberDirectSubmit = *in.MemberDirectSubmit
+	}
+	if in.RequireWithdrawalApproval != nil {
+		cur.RequireWithdrawalApproval = *in.RequireWithdrawalApproval
+	}
+	if in.AutoLogVoyageIncome != nil {
+		cur.AutoLogVoyageIncome = *in.AutoLogVoyageIncome
+	}
+	if in.DeltaAutoAuditMode != nil {
+		if !domain.ValidDeltaAutoAuditMode(*in.DeltaAutoAuditMode) {
+			writeError(w, http.StatusBadRequest, "invalid delta_auto_audit_mode")
+			return
+		}
+		cur.DeltaAutoAuditMode = strings.ToLower(strings.TrimSpace(*in.DeltaAutoAuditMode))
+	}
 	if in.LowMRMThreshold != nil {
 		cur.LowMRMThreshold = *in.LowMRMThreshold
 	}
 	if in.LowCeruleumThreshold != nil {
 		cur.LowCeruleumThreshold = *in.LowCeruleumThreshold
 	}
-	updated, err := s.store.UpdateSettings(cur)
+	updated, err := fcStore.UpdateSettings(cur)
 	if err != nil {
+		if errors.Is(err, db.ErrConflict) {
+			writeError(w, http.StatusConflict, "another free company workspace already uses that in-game FC ID")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to save settings")
 		return
 	}
@@ -825,6 +997,7 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Label string `json:"label"`
 		Scope string `json:"scope"`
+		FCID  *int64 `json:"fc_id,omitempty"`
 	}
 	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
 		writeError(w, status, err.Error())
@@ -834,7 +1007,21 @@ func (s *Server) handleCreateAPIKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "label must be at most 80 characters")
 		return
 	}
-	rec, plaintext, err := s.store.CreateAPIKey(req.Label, req.Scope, s.now())
+	targetFC := getAuth(r).ActiveFCID
+	if req.FCID != nil {
+		if *req.FCID < 0 {
+			writeError(w, http.StatusBadRequest, "fc_id must be 0 (all FCs) or a valid FC ID")
+			return
+		}
+		if *req.FCID > 0 {
+			if _, err := s.store.GetFCByID(*req.FCID); err != nil {
+				writeError(w, http.StatusBadRequest, "free company workspace not found")
+				return
+			}
+		}
+		targetFC = *req.FCID
+	}
+	rec, plaintext, err := s.store.CreateAPIKey(req.Label, req.Scope, s.now(), targetFC)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -859,7 +1046,7 @@ func (s *Server) handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListWebhooks(w http.ResponseWriter, r *http.Request) {
-	items, err := s.store.ListWebhooks()
+	items, err := s.fcStore(r).ListWebhooks()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list webhooks")
 		return
@@ -881,7 +1068,7 @@ func (s *Server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
-	ep, err := s.store.CreateWebhook(req.Name, req.URL, req.NotifyOnAudit, req.NotifyOnTx, req.NotifyOnDelta, req.MinDeltaGil, req.NotifyOnSubReturn, s.now())
+	ep, err := s.fcStore(r).CreateWebhook(req.Name, req.URL, req.NotifyOnAudit, req.NotifyOnTx, req.NotifyOnDelta, req.MinDeltaGil, req.NotifyOnSubReturn, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -895,7 +1082,7 @@ func (s *Server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if err := s.store.DeleteWebhook(id); err != nil {
+	if err := s.fcStore(r).DeleteWebhook(id); err != nil {
 		writeError(w, http.StatusNotFound, "webhook not found")
 		return
 	}

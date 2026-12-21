@@ -57,3 +57,48 @@ func TestParseGoogleSheetFormRecordCSVAndExport(t *testing.T) {
 		t.Fatalf("exported CSV missing expected content:\n%s", out.String())
 	}
 }
+
+func TestParseLedgerCSV_GenericAndFormRecordAndRoundTrip(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+
+	genericCSV := strings.Join([]string{
+		"Date,Type,Category,Member,Amount,Details",
+		"2026-12-01,donation,Donations,Tataru Taru,1.5m,Initial gift",
+		"2026-12-02,income,Submarines / Workshop,,450k,Route OJ",
+		"2026-12-03,expense,FC Buffs & Consumables,,\"120,000\",MRM restock",
+	}, "\n")
+
+	res, err := ParseLedgerCSV(strings.NewReader(genericCSV), "tester", now)
+	if err != nil {
+		t.Fatalf("ParseLedgerCSV generic: %v", err)
+	}
+	if len(res.Parsed) != 3 {
+		t.Fatalf("parsed = %d, want 3 (errors=%v)", len(res.Parsed), res.Errors)
+	}
+	if res.Parsed[0].Kind != "deposit" || res.Parsed[0].AmountGil != 1_500_000 {
+		t.Fatalf("row 0 unexpected: %+v", res.Parsed[0])
+	}
+	if res.Parsed[1].Kind != "income" || res.Parsed[1].AmountGil != 450_000 {
+		t.Fatalf("row 1 unexpected: %+v", res.Parsed[1])
+	}
+	if res.Parsed[2].Kind != "expense" || res.Parsed[2].AmountGil != 120_000 {
+		t.Fatalf("row 2 unexpected: %+v", res.Parsed[2])
+	}
+
+	// Sample template parses with zero errors.
+	tplRes, err := ParseLedgerCSV(strings.NewReader(SampleCSVTemplate()), "tester", now)
+	if err != nil || len(tplRes.Errors) > 0 || len(tplRes.Parsed) != 4 {
+		t.Fatalf("SampleCSVTemplate parse failed: parsed=%d errors=%v err=%v", len(tplRes.Parsed), tplRes.Errors, err)
+	}
+
+	// Round-trip WriteLedgerCSV -> ParseLedgerCSV.
+	ordered := ComputeRunningBalances(res.Parsed)
+	var buf bytes.Buffer
+	if err := WriteLedgerCSV(&buf, ordered); err != nil {
+		t.Fatalf("WriteLedgerCSV: %v", err)
+	}
+	rtRes, err := ParseLedgerCSV(strings.NewReader(buf.String()), "tester", now)
+	if err != nil || len(rtRes.Errors) > 0 || len(rtRes.Parsed) != 3 {
+		t.Fatalf("round-trip failed: parsed=%d errors=%v err=%v", len(rtRes.Parsed), rtRes.Errors, err)
+	}
+}

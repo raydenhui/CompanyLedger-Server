@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -19,8 +20,19 @@ import (
 	"github.com/raydenhui/CompanyLedger-Server/internal/webhook"
 )
 
+// version is overridden at release build time via -ldflags="-X main.version=X.Y.Z".
+var version = "1.0.0"
+
 func main() {
+	showVersion := flag.Bool("version", false, "print server version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("companyledger-server " + version)
+		return
+	}
+
 	cfg := config.LoadFromEnv()
+	cfg.Version = version
 	dbPath := filepath.Join(cfg.DataDir, "companyledger.db")
 
 	store, err := db.Open(dbPath)
@@ -84,31 +96,38 @@ func runAlertLoop(ctx context.Context, store *db.Store, dispatcher *webhook.Disp
 	defer ticker.Stop()
 
 	checkOnce := func() {
-		settings, err := store.GetSettings()
+		fcs, err := store.ListFCs()
 		if err != nil {
 			return
 		}
-		hooks, err := store.ListWebhooks()
-		if err != nil || len(hooks) == 0 {
-			return
-		}
 		now := time.Now()
-		if settings.EnableSubmarines {
-			if fleet, ferr := store.ListSubmarines(); ferr == nil {
-				for _, sub := range fleet {
-					if sub.ReturnTimeUnix > 0 && sub.ReturnTimeUnix <= now.Unix() {
-						key := fmt.Sprintf("subret:%d:%d", sub.SlotIndex, sub.ReturnTimeUnix)
-						if claimed, cerr := store.TryClaimAlertKey(key, now); cerr == nil && claimed {
-							dispatcher.NotifySubmarineReturn(settings.FCName, hooks, sub)
+		for _, fc := range fcs {
+			fcStore := store.ForFC(fc.ID)
+			settings, err := fcStore.GetSettings()
+			if err != nil {
+				continue
+			}
+			hooks, err := fcStore.ListWebhooks()
+			if err != nil || len(hooks) == 0 {
+				continue
+			}
+			if settings.EnableSubmarines {
+				if fleet, ferr := fcStore.ListSubmarines(); ferr == nil {
+					for _, sub := range fleet {
+						if sub.ReturnTimeUnix > 0 && sub.ReturnTimeUnix <= now.Unix() {
+							key := fmt.Sprintf("fc%d:subret:%d:%d", fc.ID, sub.SlotIndex, sub.ReturnTimeUnix)
+							if claimed, cerr := fcStore.TryClaimAlertKey(key, now); cerr == nil && claimed {
+								dispatcher.NotifySubmarineReturn(settings.FCName, hooks, sub)
+							}
 						}
 					}
 				}
-			}
-			if settings.LowMRMThreshold > 0 {
-				if stock, serr := store.LatestStockSnapshot(); serr == nil && stock != nil && stock.TotalMRM < settings.LowMRMThreshold {
-					key := fmt.Sprintf("lowmrm:%d:%d:%s", stock.ID, settings.LowMRMThreshold, now.Format("2006-01-02"))
-					if claimed, cerr := store.TryClaimAlertKey(key, now); cerr == nil && claimed {
-						dispatcher.NotifyLowStock(settings.FCName, hooks, *stock, settings.LowMRMThreshold)
+				if settings.LowMRMThreshold > 0 {
+					if stock, serr := fcStore.LatestStockSnapshot(); serr == nil && stock != nil && stock.TotalMRM < settings.LowMRMThreshold {
+						key := fmt.Sprintf("fc%d:lowmrm:%d:%d:%s", fc.ID, stock.ID, settings.LowMRMThreshold, now.Format("2006-01-02"))
+						if claimed, cerr := fcStore.TryClaimAlertKey(key, now); cerr == nil && claimed {
+							dispatcher.NotifyLowStock(settings.FCName, hooks, *stock, settings.LowMRMThreshold)
+						}
 					}
 				}
 			}

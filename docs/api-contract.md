@@ -147,10 +147,23 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
   `DELETE /api/v1/resources/{id}` — track buffs, Thavnairian Onions, submarine parts, and shared
   consumables in the Company Chest (supports `delta_quantity` +/-1 adjustments).
 
+## Multi-FC Workspaces, Presets, Categories & Budget Funds
+
+Select the active Free Company workspace on any endpoint via `X-FC-ID` (numeric ID or slug),
+`X-FC-Game-ID` (in-game FFXIV FC ID), or `?fc_id=`. Single-FC API keys (`fc_id > 0`) are locked to
+their assigned workspace and return `403 Forbidden` if a caller targets a different FC. Multi-FC keys
+(`fc_id = 0`) can target any workspace.
+
+- `GET /api/v1/fcs` — list accessible Free Company workspaces (guests see only `public_readonly` FCs).
+- `POST /api/v1/fcs` (admin only) — create a workspace (`fc_name`, `world`, `fc_game_id`, `preset`).
+- `DELETE /api/v1/fcs/{id}` (admin only) — delete a secondary workspace and all scoped rows (refuses deleting the last FC).
+- `GET /api/v1/categories` — list active income/expense categories for the active FC (`?include_archived=true` optional).
+- `POST /api/v1/categories`, `PUT /api/v1/categories/{id}`, `DELETE /api/v1/categories/{id}` (admin only) — manage categories (deletes archive categories that are referenced by existing transactions).
+- `GET /api/v1/funds`, `POST /api/v1/funds`, `PUT /api/v1/funds/{id}`, `DELETE /api/v1/funds/{id}` (admin only) — manage configurable budget fund/goal cards (`chest_balance`, `donations`, `category_net`, `category_expense`).
+
 ## Import & Export
 
-- `POST /api/v1/import/csv` (admin only) — imports `FormRecord(Current)` CSV rows from Google Sheets
-  idempotently.
-- `POST /api/v1/import/local-json` (admin only) — imports standalone `CompanyLedger` plugin
-  `LocalLedgerData` JSON backups idempotently.
-- `GET /api/v1/export/transactions.csv` — exports clean UTF-8 CSV of the unified ledger.
+- `POST /api/v1/import/csv` (admin only) — auto-detects and imports either standard CSV (`Date,Type,Category,Member,Amount,Details`) or legacy 27-column `FormRecord(Current)` CSV rows idempotently.
+- `POST /api/v1/import/local-json` (admin only) — imports standalone `CompanyLedger` plugin `LocalLedgerData` JSON backups idempotently.
+- `GET /api/v1/export/transactions.csv` — exports clean UTF-8 CSV of the unified ledger (restricted in `private_members` and `officers_only` modes for regular members).
+- `GET /api/v1/export/sample.csv` (unauthenticated) — downloads a starter standard CSV template.

@@ -55,6 +55,26 @@
           <input id="setup-world" name="world" type="text" placeholder="e.g. Tonberry" data-i18n-placeholder="auth.worldPlaceholder">
         </div>
         <div class="field">
+          <span class="text-sm" data-i18n="preset.modeLabel">Management Style</span>
+          <div class="preset-card-grid">
+            <label class="preset-card preset-radio-card">
+              <input type="radio" name="setup_preset" value="simple_treasury" checked>
+              <strong data-i18n="preset.simple.title">Simple Treasury</strong>
+              <span data-i18n="preset.simple.desc">Donations, income/expenses, goals, and audits.</span>
+            </label>
+            <label class="preset-card preset-radio-card">
+              <input type="radio" name="setup_preset" value="workshop_focus">
+              <strong data-i18n="preset.workshop.title">Workshop Focus</strong>
+              <span data-i18n="preset.workshop.desc">Submarine timers, salvage ROI, and fuel stock first.</span>
+            </label>
+            <label class="preset-card preset-radio-card">
+              <input type="radio" name="setup_preset" value="coop_bank">
+              <strong data-i18n="preset.coop.title">Co-op / FC Bank</strong>
+              <span data-i18n="preset.coop.desc">Member balances, withdrawals, and share %.</span>
+            </label>
+          </div>
+        </div>
+        <div class="field">
           <label for="setup-password" data-i18n="auth.setupPwLabel">Admin Password (min 8 characters)</label>
           <div class="password-wrap">
             <input id="setup-password" name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" data-error="setup-pw-err">
@@ -67,6 +87,8 @@
       </form>
 
       <form id="login-form" class="stack" hidden novalidate>
+        <a id="discord-login-btn" class="btn btn-discord btn-full" href="/api/v1/auth/discord/login" hidden data-i18n="auth.discordLogin">Sign in with Discord</a>
+        <div id="discord-login-divider" class="auth-divider" hidden data-i18n="auth.orDivider">or</div>
         <div class="field">
           <label for="login-username" data-i18n="auth.usernameLabel">Username</label>
           <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="admin or player username" data-i18n-placeholder="auth.usernamePlaceholder">
@@ -81,7 +103,6 @@
         </div>
         <p id="login-error" class="form-error" hidden></p>
         <button type="submit" class="btn btn-primary btn-full" data-i18n="auth.loginSubmit">Sign In</button>
-        <a id="discord-login-btn" class="btn btn-discord btn-full" href="/api/v1/auth/discord/login" hidden data-i18n="auth.discordLogin">Sign in with Discord</a>
       </form>
 
       <form id="register-form" class="stack" hidden novalidate>
@@ -135,18 +156,23 @@
           <button type="button" id="btn-close-nav" class="btn-icon sidebar-close-btn" aria-label="Close menu" data-i18n-aria-label="common.closeDialog">&times;</button>
         </div>
 
+        <div id="fc-switcher-wrap" class="fc-switcher-wrap" hidden>
+          <label for="fc-switcher" class="lang-label" data-i18n="fc.switchLabel">Free Company</label>
+          <select id="fc-switcher" aria-label="Switch Free Company" data-i18n-aria-label="fc.switchLabel"></select>
+        </div>
+
         <nav class="nav-list" aria-label="Primary" data-i18n-aria-label="nav.aria">
           <button type="button" class="nav-item is-active" data-view="overview">
             <span data-i18n="nav.overview">Overview</span>
           </button>
-          <button type="button" class="nav-item" data-view="treasury">
+          <button type="button" class="nav-item treasury-nav-only" data-view="treasury">
             <span data-i18n="nav.treasury">Treasury</span>
             <span id="nav-pending-badge" class="badge badge-warn" hidden>0</span>
           </button>
           <button type="button" class="nav-item workshop-nav-only" data-view="workshop">
             <span data-i18n="nav.workshop">Workshop</span>
           </button>
-          <button type="button" class="nav-item" data-view="members">
+          <button type="button" class="nav-item members-nav-only" data-view="members">
             <span data-i18n="nav.members">Members</span>
           </button>
           <button type="button" class="nav-item admin-only" data-view="settings">
@@ -195,7 +221,9 @@
 
         <!-- View 1: Overview -->
         <section id="view-overview" class="stack">
-          <section class="hero-band">
+          <p id="privacy-redacted-banner" class="banner banner-info" hidden data-i18n="privacy.redactedBanner">Treasury figures are restricted to officers in this Free Company. Goal progress and your personal activity remain visible.</p>
+
+          <section id="overview-hero-band" class="hero-band">
             <div class="hero-top">
               <div>
                 <div class="hero-label" data-i18n="dash.kpi.chestBalance">Company Chest Gil</div>
@@ -217,15 +245,15 @@
 
           <div class="editorial-grid">
             <div class="main-column">
-              <div class="split-grid">
-                <article class="card">
+              <div id="overview-charts-row" class="split-grid">
+                <article id="card-chart-balance" class="card bal-chart-only">
                   <div class="card-head">
                     <h2 data-i18n="dash.chart.balanceTitle">Chest Balance History</h2>
                     <span class="muted text-sm" data-i18n="dash.chart.balanceSub">Chronological Gil trend</span>
                   </div>
                   <div id="chart-balance" class="chart-box"></div>
                 </article>
-                <article class="card">
+                <article id="card-chart-expenses" class="card exp-chart-only">
                   <div class="card-head">
                     <h2 data-i18n="dash.chart.expenseTitle">Operating Expense Breakdown</h2>
                     <span class="muted text-sm" data-i18n="dash.chart.expenseSub">Excludes pass-through bids</span>
@@ -234,7 +262,7 @@
                 </article>
               </div>
 
-              <article class="card">
+              <article id="overview-recent-card" class="card">
                 <div class="card-head">
                   <h2 data-i18n="dash.recent.title">Recent Activity</h2>
                   <button type="button" class="btn btn-ghost btn-sm" data-goto-view="treasury" data-i18n="dash.recent.openLedger">Open Ledger</button>
@@ -267,6 +295,13 @@
                 <div id="my-character-body" class="stack"></div>
               </article>
 
+              <article id="budget-funds-card" class="card" hidden>
+                <div class="card-head">
+                  <h2 data-i18n="funds.cardTitle">Budget Funds &amp; Goals</h2>
+                </div>
+                <div id="budget-funds-list" class="stack"></div>
+              </article>
+
               <article id="savings-goal-card" class="card" hidden>
                 <div class="card-head">
                   <h2 id="goal-card-title" data-i18n="dash.goal.title">FC Savings Goal</h2>
@@ -286,7 +321,7 @@
                 <div id="dashboard-subs-box" class="stack"></div>
               </article>
 
-              <article class="card">
+              <article id="overview-audit-card" class="card audits-mod-only">
                 <div class="card-head">
                   <h2 data-i18n="dash.audit.title">Latest Chest Check</h2>
                   <button type="button" class="btn btn-ghost btn-sm" data-goto-treasury="checks" data-i18n="dash.audit.viewAll">View All</button>
@@ -302,7 +337,7 @@
           <div class="tablist-wrap">
             <div id="treasury-tablist" class="tablist" role="tablist" aria-label="Treasury sections">
               <button type="button" id="t-tab-ledger" class="tab-btn" role="tab" aria-selected="true" data-treasury-tab="ledger" data-i18n="treasury.tabLedger">Ledger</button>
-              <button type="button" id="t-tab-checks" class="tab-btn" role="tab" aria-selected="false" data-treasury-tab="checks" data-i18n="treasury.tabChecks">Chest Checks</button>
+              <button type="button" id="t-tab-checks" class="tab-btn audits-mod-only" role="tab" aria-selected="false" data-treasury-tab="checks" data-i18n="treasury.tabChecks">Chest Checks</button>
               <button type="button" id="t-tab-submissions" class="tab-btn submissions-mod-only" role="tab" aria-selected="false" data-treasury-tab="submissions">
                 <span data-i18n="treasury.tabSubmissions">Pending Approvals</span>
                 <span id="tab-subm-count" class="badge badge-warn" hidden>0</span>
@@ -450,7 +485,7 @@
 
         <!-- View 3: Workshop & Resources -->
         <section id="view-workshop" class="stack" hidden>
-          <div id="subs-roi-grid" class="stat-strip card subs-mod-only"></div>
+          <div id="subs-roi-grid" class="stat-strip card subs-mod-only roi-mod-only"></div>
 
           <div class="editorial-grid subs-mod-only">
             <article class="card">
@@ -534,9 +569,9 @@
                 <thead>
                   <tr>
                     <th scope="col" data-i18n="tbl.member">Member</th>
-                    <th scope="col" class="num" data-i18n="tbl.totalDeposit">Total Deposit</th>
-                    <th scope="col" class="num" data-i18n="tbl.withdrawn">Withdrawn</th>
-                    <th scope="col" data-i18n="tbl.share">Share</th>
+                    <th id="members-col-deposit" scope="col" class="num" data-i18n="tbl.totalDeposit">Total Deposit</th>
+                    <th scope="col" class="num withdrawals-mod-only" data-i18n="tbl.withdrawn">Withdrawn</th>
+                    <th scope="col" class="shares-mod-only" data-i18n="tbl.share">Share</th>
                     <th scope="col" class="writer-only" data-i18n="tbl.actions">Actions</th>
                   </tr>
                 </thead>
@@ -556,12 +591,30 @@
             </div>
           </div>
 
-          <div id="s-panel-general" role="tabpanel" aria-labelledby="s-tab-general" tabindex="0">
+          <div id="s-panel-general" class="stack" role="tabpanel" aria-labelledby="s-tab-general" tabindex="0">
             <article class="card">
               <div class="card-head">
                 <h2 data-i18n="settings.fcTitle">Free Company Settings</h2>
+                <span id="set-preset-badge" class="badge badge-info"></span>
               </div>
-              <form id="settings-form" class="stack" novalidate>
+              <div class="field mb-2">
+                <span class="text-sm" data-i18n="preset.modeLabel">Management Style</span>
+                <div class="preset-card-grid mt-2">
+                  <button type="button" class="preset-card" data-apply-preset="simple_treasury">
+                    <strong data-i18n="preset.simple.title">Simple Treasury</strong>
+                    <span data-i18n="preset.simple.desc">Donations, income/expenses, goals, and audits.</span>
+                  </button>
+                  <button type="button" class="preset-card" data-apply-preset="workshop_focus">
+                    <strong data-i18n="preset.workshop.title">Workshop Focus</strong>
+                    <span data-i18n="preset.workshop.desc">Submarine timers, salvage ROI, and fuel stock first.</span>
+                  </button>
+                  <button type="button" class="preset-card" data-apply-preset="coop_bank">
+                    <strong data-i18n="preset.coop.title">Co-op / FC Bank</strong>
+                    <span data-i18n="preset.coop.desc">Member balances, withdrawals, and share %.</span>
+                  </button>
+                </div>
+              </div>
+              <form id="settings-form" class="stack mt-3" novalidate>
                 <div class="form-grid">
                   <div class="field">
                     <label for="set-fc-name" data-i18n="auth.fcNameLabel">Free Company Name</label>
@@ -570,6 +623,10 @@
                   <div class="field">
                     <label for="set-world" data-i18n="auth.worldLabel">Home World (optional)</label>
                     <input id="set-world" type="text" placeholder="e.g. Tonberry" data-i18n-placeholder="settings.worldPlaceholder">
+                  </div>
+                  <div class="field">
+                    <label for="set-fc-game-id" data-i18n="settings.fcGameIdLabel">In-Game FC ID (optional)</label>
+                    <input id="set-fc-game-id" type="text" maxlength="64" placeholder="Auto-match plugin sync">
                   </div>
                 </div>
                 <div class="form-grid">
@@ -591,15 +648,39 @@
                     <label for="set-low-cer" data-i18n="settings.lowCerLabel">Low Ceruleum Alert Threshold</label>
                     <input id="set-low-cer" type="number" min="0" max="99999" required>
                   </div>
+                  <div class="field">
+                    <label for="set-privacy-mode" data-i18n="settings.privacyLabel">Member Privacy</label>
+                    <select id="set-privacy-mode">
+                      <option value="open" data-i18n="privacy.open">Open (all members see ledger)</option>
+                      <option value="private_members" data-i18n="privacy.privateMembers">Private balances (members see own deposits)</option>
+                      <option value="officers_only" data-i18n="privacy.officersOnly">Officers only (members see goals only)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="set-delta-mode" data-i18n="settings.deltaModeLabel">Plugin Gil Delta Handling</label>
+                    <select id="set-delta-mode">
+                      <option value="record_only" data-i18n="settings.deltaRecordOnly">Record only (review manually)</option>
+                      <option value="auto_audit" data-i18n="settings.deltaAutoAudit">Record + auto-create chest audit</option>
+                    </select>
+                  </div>
                 </div>
 
                 <hr class="divider">
 
-                <h3 class="text-sm" data-i18n="settings.modulesTitle">Enabled Modules</h3>
+                <h3 class="text-sm" data-i18n="settings.modulesTitle">Enabled Modules &amp; Features</h3>
                 <div class="checks-row">
+                  <label class="checkbox-row"><input id="set-mod-banking" type="checkbox"><span data-i18n="settings.modBanking">Member Banking (vs Donations)</span></label>
+                  <label class="checkbox-row"><input id="set-mod-withdrawals" type="checkbox"><span data-i18n="settings.modWithdrawals">Allow Member Withdrawals</span></label>
+                  <label class="checkbox-row"><input id="set-mod-shares" type="checkbox"><span data-i18n="settings.modShares">Show Member Share %</span></label>
                   <label class="checkbox-row"><input id="set-mod-subs" type="checkbox"><span data-i18n="settings.modSubmarines">Submarines &amp; Workshop</span></label>
+                  <label class="checkbox-row"><input id="set-mod-roi" type="checkbox"><span data-i18n="settings.modRoi">Show Workshop ROI</span></label>
                   <label class="checkbox-row"><input id="set-mod-subm" type="checkbox"><span data-i18n="settings.modSubmissions">Member Report Queue (Officer Approval)</span></label>
+                  <label class="checkbox-row"><input id="set-mod-direct-submit" type="checkbox"><span data-i18n="settings.modDirectSubmit">Members Can Submit Reports</span></label>
                   <label class="checkbox-row"><input id="set-mod-watch" type="checkbox"><span data-i18n="settings.modWatchlist">FC Chest Resource Watchlist</span></label>
+                  <label class="checkbox-row"><input id="set-mod-audits" type="checkbox"><span data-i18n="settings.modAudits">Chest Checks / Audits</span></label>
+                  <label class="checkbox-row"><input id="set-mod-bal-chart" type="checkbox"><span data-i18n="settings.modBalChart">Balance Trend Chart</span></label>
+                  <label class="checkbox-row"><input id="set-mod-exp-chart" type="checkbox"><span data-i18n="settings.modExpChart">Expense Breakdown Chart</span></label>
+                  <label class="checkbox-row"><input id="set-auto-voyage-income" type="checkbox"><span data-i18n="settings.autoVoyageIncome">Auto-log plugin voyage salvage as Income</span></label>
                 </div>
 
                 <label class="checkbox-row">
@@ -610,6 +691,67 @@
                   <button type="submit" class="btn btn-primary" data-i18n="settings.saveBtn">Save Settings</button>
                 </div>
               </form>
+            </article>
+
+            <div class="split-grid">
+              <article class="card">
+                <div class="card-head">
+                  <h2 data-i18n="cats.title">Custom Categories</h2>
+                </div>
+                <form id="category-form" class="inline-form" novalidate>
+                  <select id="cat-kind" aria-label="Category type" data-i18n-aria-label="tbl.type">
+                    <option value="income" data-i18n="kind.income">Income</option>
+                    <option value="expense" data-i18n="kind.expense">Expense</option>
+                  </select>
+                  <input id="cat-name" type="text" required maxlength="60" placeholder="Category name" data-i18n-placeholder="cats.namePlaceholder">
+                  <label class="checkbox-row"><input id="cat-workshop" type="checkbox"><span data-i18n="cats.workshopTag">Workshop ROI</span></label>
+                  <button type="submit" class="btn btn-primary btn-sm" data-i18n="cats.addBtn">Add</button>
+                </form>
+                <div id="categories-list" class="stack mt-3"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-head">
+                  <h2 data-i18n="funds.title">Budget Funds &amp; Goals</h2>
+                </div>
+                <form id="fund-form" class="stack" novalidate>
+                  <div class="form-grid">
+                    <input id="fund-name" type="text" required maxlength="80" placeholder="Fund name (e.g. Housing Pool)" data-i18n-placeholder="funds.namePlaceholder">
+                    <input id="fund-target" type="text" inputmode="decimal" placeholder="Target Gil (e.g. 50m)" data-i18n-placeholder="funds.targetPlaceholder">
+                  </div>
+                  <div class="form-grid">
+                    <select id="fund-mode" aria-label="Fund mode" data-i18n-aria-label="funds.modeLabel">
+                      <option value="chest_balance" data-i18n="funds.modeChest">Total Chest Balance</option>
+                      <option value="donations" data-i18n="funds.modeDonations">Member Deposits / Donations</option>
+                      <option value="category_net" data-i18n="funds.modeCatNet">Category Net (Income - Expense)</option>
+                      <option value="category_expense" data-i18n="funds.modeCatExp">Category Expense Spent</option>
+                    </select>
+                    <input id="fund-category" type="text" list="category-suggestions" placeholder="Category filter (optional)" data-i18n-placeholder="funds.catPlaceholder">
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-primary btn-sm" data-i18n="funds.addBtn">Add Fund</button>
+                  </div>
+                </form>
+                <div id="funds-list" class="stack mt-3"></div>
+              </article>
+            </div>
+
+            <article class="card">
+              <div class="card-head">
+                <h2 data-i18n="fc.workspacesTitle">Free Company Workspaces</h2>
+              </div>
+              <form id="fc-create-form" class="inline-form" novalidate>
+                <input id="fc-new-name" type="text" required maxlength="80" placeholder="FC Name" data-i18n-placeholder="auth.fcNameLabel">
+                <input id="fc-new-world" type="text" maxlength="80" placeholder="World (optional)" data-i18n-placeholder="auth.worldLabel">
+                <input id="fc-new-game-id" type="text" maxlength="64" placeholder="In-Game FC ID (optional)" data-i18n-placeholder="settings.fcGameIdLabel">
+                <select id="fc-new-preset" aria-label="Preset" data-i18n-aria-label="preset.modeLabel">
+                  <option value="simple_treasury" data-i18n="preset.simple.title">Simple Treasury</option>
+                  <option value="workshop_focus" data-i18n="preset.workshop.title">Workshop Focus</option>
+                  <option value="coop_bank" data-i18n="preset.coop.title">Co-op / FC Bank</option>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm" data-i18n="fc.addBtn">Add FC</button>
+              </form>
+              <div id="fcs-list" class="stack mt-3"></div>
             </article>
           </div>
 
@@ -687,6 +829,10 @@
                     <option value="discord_bot" data-i18n="settings.scopeDiscord">discord_bot (Redbot Cog)</option>
                     <option value="readonly" data-i18n="settings.scopeReadonly">readonly (Read-Only)</option>
                   </select>
+                  <select id="apikey-fc-scope" aria-label="API Key FC Scope" data-i18n-aria-label="fc.switchLabel">
+                    <option value="current" data-i18n="settings.keyScopeCurrentFc">Current FC Only</option>
+                    <option value="0" data-i18n="settings.keyScopeAllFcs">All FCs (Multi-FC)</option>
+                  </select>
                   <button type="submit" class="btn btn-primary" data-i18n="settings.apiCreate">Create Key</button>
                 </form>
                 <div id="new-apikey-banner" class="banner banner-info mt-3" hidden>
@@ -721,6 +867,7 @@
                 <div class="action-row mt-3">
                   <button type="button" id="btn-settings-import" class="btn btn-secondary" data-i18n="ledger.importCsv">Import CSV / JSON</button>
                   <a class="btn btn-ghost" href="/api/v1/export/transactions.csv" data-i18n="ledger.exportCsv">Export CSV</a>
+                  <a class="btn btn-ghost" href="/api/v1/export/sample.csv" data-i18n="importDlg.downloadSample">Sample CSV</a>
                 </div>
               </article>
             </div>
@@ -782,7 +929,7 @@
         <div id="tx-presets" class="preset-row">
           <button type="button" class="chip-btn" data-preset="sub_salvage" data-i18n="preset.subSalvage">Sub Salvage</button>
           <button type="button" class="chip-btn" data-preset="deposit" data-i18n="preset.deposit">Member Deposit</button>
-          <button type="button" class="chip-btn" data-preset="withdrawal" data-i18n="preset.withdrawal">Member Withdrawal</button>
+          <button type="button" class="chip-btn withdrawals-mod-only" data-preset="withdrawal" data-i18n="preset.withdrawal">Member Withdrawal</button>
           <button type="button" class="chip-btn" data-preset="consumables" data-i18n="preset.consumables">Buy MRM / Tanks</button>
           <button type="button" class="chip-btn" data-preset="housing_bid" data-i18n="preset.housingBid">Housing Bid</button>
           <button type="button" class="chip-btn" data-preset="housing_refund" data-i18n="preset.housingRefund">Housing Refund</button>
@@ -794,7 +941,7 @@
           <label for="tx-kind" data-i18n="txDlg.kindLabel">Transaction Type</label>
           <select id="tx-kind" required>
             <option value="deposit" data-i18n="txDlg.kindDeposit">Deposit</option>
-            <option value="withdrawal" data-i18n="txDlg.kindWithdrawal">Member Withdrawal</option>
+            <option value="withdrawal" class="withdrawals-mod-only" data-i18n="txDlg.kindWithdrawal">Member Withdrawal</option>
             <option value="income" data-i18n="txDlg.kindIncome">Company Income</option>
             <option value="expense" data-i18n="txDlg.kindExpense">Company Expense</option>
           </select>
@@ -1128,9 +1275,10 @@
       <div class="field">
         <label for="import-format" data-i18n="importDlg.formatLabel">Format</label>
         <select id="import-format">
-          <option value="csv" data-i18n="importDlg.formatCsv">Google Sheet CSV (FormRecord)</option>
+          <option value="csv" data-i18n="importDlg.formatCsv">CSV (Standard or Legacy FormRecord, auto-detected)</option>
           <option value="json" data-i18n="importDlg.formatJson">Standalone Plugin Backup JSON (ledger.json)</option>
         </select>
+        <a class="text-sm" href="/api/v1/export/sample.csv" data-i18n="importDlg.downloadSample">Download Sample CSV</a>
       </div>
       <div class="field">
         <label for="import-file" data-i18n="importDlg.fileLabel">Choose File</label>

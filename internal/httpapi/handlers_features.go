@@ -21,7 +21,8 @@ func (s *Server) handleUpsertSubmarineSlot(w http.ResponseWriter, r *http.Reques
 		writeError(w, status, err.Error())
 		return
 	}
-	saved, err := s.store.UpsertSubmarineSlot(slot, req, s.now())
+	fcStore := s.fcStore(r)
+	saved, err := fcStore.UpsertSubmarineSlot(slot, req, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -35,7 +36,7 @@ func (s *Server) handleDeleteSubmarineSlot(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "slot must be between 1 and 4")
 		return
 	}
-	if err := s.store.DeleteSubmarineSlot(slot); err != nil {
+	if err := s.fcStore(r).DeleteSubmarineSlot(slot); err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "submarine slot not found")
 			return
@@ -57,15 +58,16 @@ func (s *Server) handleManualVoyage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
+	fcStore := s.fcStore(r)
 	authCtx := getAuth(r)
-	voyage, createdTx, err := s.store.RecordManualVoyage(slot, req, authCtx.Name, s.now())
+	voyage, createdTx, err := fcStore.RecordManualVoyage(slot, req, authCtx.Name, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if createdTx != nil {
-		if settings, serr := s.store.GetSettings(); serr == nil {
-			if hooks, werr := s.store.ListWebhooks(); werr == nil && len(hooks) > 0 {
+		if settings, serr := fcStore.GetSettings(); serr == nil {
+			if hooks, werr := fcStore.ListWebhooks(); werr == nil && len(hooks) > 0 {
 				s.dispatcher.NotifyTransaction(settings.FCName, hooks, *createdTx)
 			}
 		}
@@ -82,20 +84,21 @@ func (s *Server) handleManualStock(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, err.Error())
 		return
 	}
+	fcStore := s.fcStore(r)
 	authCtx := getAuth(r)
-	snap, createdTx, err := s.store.RecordManualStock(req, authCtx.Name, s.now())
+	snap, createdTx, err := fcStore.RecordManualStock(req, authCtx.Name, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if settings, serr := s.store.GetSettings(); serr == nil {
-		if hooks, werr := s.store.ListWebhooks(); werr == nil && len(hooks) > 0 {
+	if settings, serr := fcStore.GetSettings(); serr == nil {
+		if hooks, werr := fcStore.ListWebhooks(); werr == nil && len(hooks) > 0 {
 			if createdTx != nil {
 				s.dispatcher.NotifyTransaction(settings.FCName, hooks, *createdTx)
 			}
 			if settings.LowMRMThreshold > 0 && snap.TotalMRM < settings.LowMRMThreshold {
-				if claimed, cerr := s.store.TryClaimAlertKey(
-					"lowmrm:"+strconv.FormatInt(snap.ID, 10)+":"+strconv.Itoa(settings.LowMRMThreshold),
+				if claimed, cerr := fcStore.TryClaimAlertKey(
+					"fc"+strconv.FormatInt(fcStore.FCID(), 10)+":lowmrm:"+strconv.FormatInt(snap.ID, 10)+":"+strconv.Itoa(settings.LowMRMThreshold),
 					s.now(),
 				); cerr == nil && claimed {
 					s.dispatcher.NotifyLowStock(settings.FCName, hooks, snap, settings.LowMRMThreshold)
@@ -125,7 +128,7 @@ func (s *Server) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 		}
 		onlyUserID = authCtx.UserID
 	}
-	items, err := s.store.ListSubmissions(statusFilter, onlyUserID)
+	items, err := s.fcStore(r).ListSubmissions(statusFilter, onlyUserID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load submissions")
 		return
@@ -134,12 +137,15 @@ func (s *Server) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.store.GetSettings()
+	fcStore := s.fcStore(r)
+	settings, err := fcStore.GetSettings()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load settings")
 		return
 	}
-	if !settings.EnableSubmissions {
+	authCtx := getAuth(r)
+	isOfficer := authCtx.Role == "admin" || authCtx.Role == "officer"
+	if !settings.EnableSubmissions || (!isOfficer && !settings.MemberDirectSubmit) {
 		writeError(w, http.StatusForbidden, "member submissions are disabled")
 		return
 	}
@@ -148,13 +154,16 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 		writeError(w, status, err.Error())
 		return
 	}
-	authCtx := getAuth(r)
 	ownMember := strings.TrimSpace(authCtx.CharacterName)
 	if ownMember == "" {
 		ownMember = strings.TrimSpace(authCtx.Name)
 	}
-	isOfficer := authCtx.Role == "admin" || authCtx.Role == "officer"
 	normKind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if (normKind == "withdrawal" || normKind == "withdraw") &&
+		(!settings.EnableMemberBanking || !settings.EnableWithdrawals) {
+		writeError(w, http.StatusBadRequest, "member withdrawals are disabled by this free company's settings")
+		return
+	}
 	if !isOfficer && (normKind == "withdrawal" || normKind == "withdraw") {
 		if strings.TrimSpace(req.MemberName) != "" && !strings.EqualFold(strings.TrimSpace(req.MemberName), ownMember) {
 			writeError(w, http.StatusForbidden, "members can only submit withdrawals for their own character")
@@ -170,7 +179,7 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	saved, err := s.store.CreateSubmission(authCtx.UserID, authCtx.Name, norm, s.now())
+	saved, err := fcStore.CreateSubmission(authCtx.UserID, authCtx.Name, norm, s.now())
 	if err != nil {
 		if errors.Is(err, db.ErrInsufficientBalance) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -179,7 +188,7 @@ func (s *Server) handleCreateSubmission(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "failed to save submission")
 		return
 	}
-	if hooks, werr := s.store.ListWebhooks(); werr == nil && len(hooks) > 0 {
+	if hooks, werr := fcStore.ListWebhooks(); werr == nil && len(hooks) > 0 {
 		s.dispatcher.NotifySubmission(settings.FCName, hooks, saved)
 	}
 	writeJSON(w, http.StatusCreated, saved)
@@ -216,7 +225,8 @@ func (s *Server) handleApproveSubmission(w http.ResponseWriter, r *http.Request)
 	if authCtx.AuthType == "api_key" && authCtx.KeyScope == domain.ScopeDiscordBot {
 		src = "discord"
 	}
-	subm, createdTx, err := s.store.ApproveSubmission(id, reviewer, src, s.now())
+	fcStore := s.fcStore(r)
+	subm, createdTx, err := fcStore.ApproveSubmission(id, reviewer, src, s.now())
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "submission not found")
@@ -233,8 +243,8 @@ func (s *Server) handleApproveSubmission(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if settings, serr := s.store.GetSettings(); serr == nil {
-		if hooks, werr := s.store.ListWebhooks(); werr == nil && len(hooks) > 0 {
+	if settings, serr := fcStore.GetSettings(); serr == nil {
+		if hooks, werr := fcStore.ListWebhooks(); werr == nil && len(hooks) > 0 {
 			s.dispatcher.NotifyTransaction(settings.FCName, hooks, createdTx)
 		}
 	}
@@ -272,7 +282,7 @@ func (s *Server) handleRejectSubmission(w http.ResponseWriter, r *http.Request) 
 			reviewer = cleanReviewer
 		}
 	}
-	subm, err := s.store.RejectSubmission(id, reviewer, req.ReviewNote, s.now())
+	subm, err := s.fcStore(r).RejectSubmission(id, reviewer, req.ReviewNote, s.now())
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "submission not found")
@@ -300,7 +310,7 @@ func (s *Server) handleDeleteSubmission(w http.ResponseWriter, r *http.Request) 
 	}
 	authCtx := getAuth(r)
 	isOfficer := authCtx.Role == "admin" || authCtx.Role == "officer"
-	if err := s.store.DeleteSubmission(id, authCtx.UserID, isOfficer); err != nil {
+	if err := s.fcStore(r).DeleteSubmission(id, authCtx.UserID, isOfficer); err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "submission not found")
 			return
@@ -316,7 +326,7 @@ func (s *Server) handleDeleteSubmission(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleListResources(w http.ResponseWriter, r *http.Request) {
-	items, err := s.store.ListResources()
+	items, err := s.fcStore(r).ListResources()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load chest resources")
 		return
@@ -331,7 +341,7 @@ func (s *Server) handleCreateResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authCtx := getAuth(r)
-	saved, err := s.store.UpsertResource(req, authCtx.Name, s.now())
+	saved, err := s.fcStore(r).UpsertResource(req, authCtx.Name, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -360,7 +370,7 @@ func (s *Server) handleUpdateResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authCtx := getAuth(r)
-	updated, err := s.store.UpdateResource(
+	updated, err := s.fcStore(r).UpdateResource(
 		id, req.Name, req.Category, req.Unit, req.ChestTab, req.Notes,
 		req.Quantity, req.DeltaQuantity, req.TargetQuantity, authCtx.Name, s.now(),
 	)
@@ -385,7 +395,7 @@ func (s *Server) handleDeleteResource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid resource id")
 		return
 	}
-	if err := s.store.DeleteResource(id); err != nil {
+	if err := s.fcStore(r).DeleteResource(id); err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "resource not found")
 			return
@@ -396,12 +406,13 @@ func (s *Server) handleDeleteResource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (s *Server) buildSelfSummary(charName string, userID int64) (domain.CharacterSelfSummary, error) {
-	roster, err := s.store.ListMembers()
+func (s *Server) buildSelfSummaryForFC(fcID int64, charName string, userID int64) (domain.CharacterSelfSummary, error) {
+	fcStore := s.store.ForFC(fcID)
+	roster, err := fcStore.ListMembers()
 	if err != nil {
 		return domain.CharacterSelfSummary{}, err
 	}
-	txs, err := s.store.ListOrderedTransactions()
+	txs, err := fcStore.ListOrderedTransactions()
 	if err != nil {
 		return domain.CharacterSelfSummary{}, err
 	}
@@ -424,7 +435,7 @@ func (s *Server) buildSelfSummary(charName string, userID int64) (domain.Charact
 
 	pendingCount := 0
 	if userID > 0 {
-		if subms, serr := s.store.ListSubmissions("pending", userID); serr == nil {
+		if subms, serr := fcStore.ListSubmissions("pending", userID); serr == nil {
 			pendingCount = len(subms)
 		}
 	}
@@ -443,7 +454,7 @@ func (s *Server) handleMySummary(w http.ResponseWriter, r *http.Request) {
 	if charName == "" {
 		charName = strings.TrimSpace(authCtx.Name)
 	}
-	summary, err := s.buildSelfSummary(charName, authCtx.UserID)
+	summary, err := s.buildSelfSummaryForFC(authCtx.ActiveFCID, charName, authCtx.UserID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load character summary")
 		return
@@ -458,7 +469,7 @@ func (s *Server) handleImportLocalBackup(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	authCtx := getAuth(r)
-	txImp, audImp, voyImp, skipped, err := s.store.ImportLocalBackup(req, authCtx.Name, s.now())
+	txImp, audImp, voyImp, skipped, err := s.fcStore(r).ImportLocalBackup(req, authCtx.Name, s.now())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

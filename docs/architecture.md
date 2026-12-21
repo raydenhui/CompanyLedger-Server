@@ -97,13 +97,12 @@ the database stores full time-series history:
   `created_at`, `updated_at`, `last_login_at`
 - `discord_link_codes`: `code_hash` (SHA-256), `subject`, `user_id`, `created_at`, `expires_at`
   (single-use 10-minute codes generated in **Account** and claimed via Discord `/fc link`)
-- `fc_settings`: singleton settings including `savings_goal_name`, `savings_goal_gil`,
-  `enable_submarines`, `enable_submissions`, `enable_watchlist`,
-  `low_mrm_threshold`, `low_ceruleum_threshold`
-- `pending_submissions`: player-proposed deposits, withdrawals, or expenses awaiting officer approval
-  (`status`: `pending`, `approved`, `rejected`)
-- `chest_resources`: shared FC Chest watchlist items (`name`, `category`, `quantity`, `target_quantity`, `unit`, `chest_tab`, `notes`)
-- `alert_state`: persistent alert key table preventing duplicate low-stock and submarine return webhook notifications
+- `fc_settings`: multi-FC workspace table (`id`, `slug`, `fc_game_id`, `fc_name`, `world`, `preset`, `privacy_mode`, `public_readonly`, `enable_member_banking`, `enable_withdrawals`, `enable_member_shares`, `enable_submarines`, `enable_submissions`, `enable_watchlist`, `enable_chest_audits`, `enable_balance_chart`, `enable_expense_chart`, `show_workshop_roi`, `member_direct_submit`, `auto_log_voyage_income`, `delta_auto_audit_mode`, `savings_goal_*`, `low_*_threshold`)
+- `fc_categories`: editable per-FC income/expense categories with `is_workshop_metric` tags and archive support
+- `fc_budget_funds`: configurable Overview goal/fund cards (`chest_balance`, `donations`, `category_net`, `category_expense`)
+- `pending_submissions`: player-proposed deposits, withdrawals, or expenses awaiting officer approval (`status`: `pending`, `approved`, `rejected`)
+- `chest_resources`: shared FC Chest watchlist items (`fc_id`, `name`, `category`, `quantity`, `target_quantity`, `unit`, `chest_tab`, `notes`)
+- `alert_state`: persistent alert key table preventing duplicate low-stock and submarine return webhook notifications (prefixed by `fc<id>:`)
 
 ## Google Sheets Migration & Export
 

@@ -130,14 +130,15 @@ func (s *Server) handleDiscordGetProfile(w http.ResponseWriter, r *http.Request)
 	if charName == "" {
 		charName = strings.TrimSpace(profile.Username)
 	}
-	if summary, serr := s.buildSelfSummary(charName, profile.UserID); serr == nil {
+	if summary, serr := s.buildSelfSummaryForFC(getAuth(r).ActiveFCID, charName, profile.UserID); serr == nil {
 		profile.Summary = &summary
 	}
 	writeJSON(w, http.StatusOK, profile)
 }
 
 func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.store.GetSettings()
+	fcStore := s.fcStore(r)
+	settings, err := fcStore.GetSettings()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load settings")
 		return
@@ -192,7 +193,16 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 	}
 
 	isOfficer := profile.Role == "admin" || profile.Role == "officer"
+	if !isOfficer && !settings.MemberDirectSubmit {
+		writeError(w, http.StatusForbidden, "member submissions are disabled")
+		return
+	}
 	normKind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if (normKind == "withdrawal" || normKind == "withdraw") &&
+		(!settings.EnableMemberBanking || !settings.EnableWithdrawals) {
+		writeError(w, http.StatusBadRequest, "member withdrawals are disabled by this free company's settings")
+		return
+	}
 	memberName := strings.TrimSpace(req.MemberName)
 	if !isOfficer && (normKind == "withdrawal" || normKind == "withdraw") {
 		if memberName != "" && !strings.EqualFold(memberName, actorName) {
@@ -205,10 +215,10 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 	}
 
 	txReq := domain.TransactionCreateRequest{
-		Kind:           req.Kind,
-		Scope:          req.Scope,
-		Category:       req.Category,
-		MemberName:     memberName,
+		Kind:       req.Kind,
+		Scope:      req.Scope,
+		Category:   req.Category,
+		MemberName: memberName,
 		AmountGil:  req.AmountGil,
 		TxDate:     req.TxDate,
 		Details:    req.Details,
@@ -219,7 +229,7 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	saved, err := s.store.CreateSubmission(profile.UserID, actorName, norm, s.now())
+	saved, err := fcStore.CreateSubmission(profile.UserID, actorName, norm, s.now())
 	if err != nil {
 		if errors.Is(err, db.ErrInsufficientBalance) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -228,7 +238,7 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "failed to save submission")
 		return
 	}
-	if hooks, werr := s.store.ListWebhooks(); werr == nil && len(hooks) > 0 {
+	if hooks, werr := fcStore.ListWebhooks(); werr == nil && len(hooks) > 0 {
 		s.dispatcher.NotifySubmission(settings.FCName, hooks, saved)
 	}
 	writeJSON(w, http.StatusCreated, saved)
