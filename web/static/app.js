@@ -260,7 +260,6 @@
   function activeModules() {
     return state.overview?.modules || {
       submarines: true,
-      loans: true,
       submissions: true,
       watchlist: true,
     };
@@ -348,9 +347,6 @@
     });
     document.querySelectorAll(".subs-mod-only").forEach((el) => {
       el.hidden = !mods.submarines;
-    });
-    document.querySelectorAll(".loans-mod-only").forEach((el) => {
-      el.hidden = !mods.loans;
     });
     document.querySelectorAll(".submissions-mod-only").forEach((el) => {
       el.hidden = !mods.submissions;
@@ -614,19 +610,11 @@
         fmtSignedGil(ov.net_operating_gil),
         `${fmtGil(ov.operating_income_gil)} / -${fmtGil(ov.operating_expense_gil)}`
       ),
-      mods.loans
-        ? buildStatCell(
-            t("dash.kpi.outstandingLoans"),
-            fmtGil(ov.outstanding_loans_gil),
-            ov.active_loan_count === 0
-              ? t("dash.kpi.allLoansClear")
-              : t("dash.kpi.activeLoansCount", { count: ov.active_loan_count })
-          )
-        : buildStatCell(
-            t("subs.net"),
-            fmtSignedGil(ov.sub_net_gil),
-            t("dash.recon.housingSub", { val: fmtSignedGil(ov.housing_sub_net_gil) })
-          )
+      buildStatCell(
+        t("subs.net"),
+        fmtSignedGil(ov.sub_net_gil),
+        t("dash.recon.housingSub", { val: fmtSignedGil(ov.housing_sub_net_gil) })
+      )
     );
 
     window.CompanyLedgerCharts.renderBalanceChart($("chart-balance"), ov.balance_history || []);
@@ -664,18 +652,10 @@
       if (ms.member) {
         const grid = document.createElement("div");
         grid.className = "stat-strip";
-        const depNote = ms.member.total_withdrawn_gil > 0
-          ? `${ms.member.share_percent.toFixed(1)}% · -${fmtGil(ms.member.total_withdrawn_gil)}`
-          : `${ms.member.share_percent.toFixed(1)}%`;
+        const depNote = `${ms.member.share_percent.toFixed(1)}%`;
         grid.append(
           buildStatCell(t("dash.myChar.deposits"), fmtGil(ms.member.total_deposit_gil), depNote),
-          buildStatCell(
-            t("dash.myChar.owed"),
-            fmtGil(ms.member.arrears_gil),
-            ms.active_loans?.length
-              ? t("dash.kpi.activeLoansCount", { count: ms.active_loans.length })
-              : t("dash.kpi.allLoansClear")
-          )
+          buildStatCell(t("tbl.withdrawn"), fmtGil(ms.member.total_withdrawn_gil || 0), `${ms.member.withdrawal_count || 0}x`)
         );
         myBody.append(grid);
         if (ms.member.total_deposit_gil > 0 && (isWriter() || mods.submissions)) {
@@ -812,7 +792,7 @@
     rows.forEach((tx) => {
       const tr = document.createElement("tr");
       const kindTd = document.createElement("td");
-      kindTd.append(badge(tKind(tx.kind), tx.kind === "loan" || tx.kind === "withdrawal" ? "badge-warn" : ""));
+      kindTd.append(badge(tKind(tx.kind), tx.kind === "withdrawal" ? "badge-warn" : ""));
 
       const flowTd = td(
         fmtSignedGil(tx.chest_flow_gil),
@@ -1256,13 +1236,6 @@
       wrap.append(bar, pct);
       shareTd.append(wrap);
 
-      const stTd = document.createElement("td");
-      stTd.append(badge(tStatus(m.status), m.status === "Clear" ? "badge-ok" : "badge-warn"));
-      if (m.is_active === false) {
-        const arch = badge(t("common.archived"), "");
-        stTd.append(" ", arch);
-      }
-
       const actTd = document.createElement("td");
       actTd.className = "writer-only";
       actTd.hidden = !writer;
@@ -1294,49 +1267,10 @@
         td(fmtGil(m.total_deposit_gil), "num"),
         td(fmtGil(m.total_withdrawn_gil || 0), "num"),
         shareTd,
-        td(fmtGil(m.borrowed_gil), "num"),
-        td(fmtGil(m.repaid_gil), "num"),
-        td(fmtGil(m.arrears_gil), `num ${m.arrears_gil > 0 ? "text-neg" : ""}`),
-        stTd,
         actTd
       );
       tbody.append(tr);
     });
-
-    const pctRate = state.overview
-      ? ((state.settings?.default_loan_daily_bps ?? 1000) / 100).toFixed(1).replace(/\.0$/, "")
-      : "10";
-    $("loans-rate-badge").textContent = t("members.loanRate", { pct: pctRate });
-
-    const lbox = $("active-loans-box");
-    lbox.replaceChildren();
-    if (!state.members.active_loans || state.members.active_loans.length === 0) {
-      lbox.append(badge(t("members.loansEmpty"), "badge-ok"));
-    } else {
-      state.members.active_loans.forEach((l) => {
-        const item = document.createElement("div");
-        item.className = "sub-card mt-2";
-        const topRow = document.createElement("div");
-        topRow.className = "copy-row";
-        const head = document.createElement("strong");
-        head.textContent = t("members.loanHead", { member: l.member, owed: fmtGil(l.total_owed_gil) });
-        topRow.append(head);
-        if (writer) {
-          topRow.append(
-            makeBtn(t("members.repayBtn"), "btn btn-primary btn-sm", () => openLoanRepayModal(l))
-          );
-        }
-        const sub = document.createElement("div");
-        sub.className = "muted text-sm";
-        sub.textContent = t("members.loanSub", {
-          principal: fmtGil(l.principal_gil),
-          due: l.due_date,
-          days: l.overdue_days,
-        });
-        item.append(topRow, sub);
-        lbox.append(item);
-      });
-    }
   }
 
   function openUserEditDialog(u) {
@@ -1359,11 +1293,9 @@
     $("set-world").value = s.world || "";
     $("set-goal-name").value = s.savings_goal_name || "";
     $("set-goal-gil").value = s.savings_goal_gil > 0 ? String(s.savings_goal_gil) : "";
-    $("set-loan-pct").value = ((s.default_loan_daily_bps || 0) / 100).toFixed(1).replace(/\.0$/, "");
     $("set-low-mrm").value = String(s.low_mrm_threshold ?? 200);
     $("set-low-cer").value = String(s.low_ceruleum_threshold ?? 100);
     $("set-mod-subs").checked = Boolean(s.enable_submarines);
-    $("set-mod-loans").checked = Boolean(s.enable_loans);
     $("set-mod-subm").checked = Boolean(s.enable_submissions);
     $("set-mod-watch").checked = Boolean(s.enable_watchlist);
     $("set-public-readonly").checked = Boolean(s.public_readonly);
@@ -1545,10 +1477,9 @@
 
   function syncTxDialogFields() {
     const kind = $("tx-kind").value;
-    const needsMember = kind === "deposit" || kind === "withdrawal" || kind === "loan" || kind === "repayment";
+    const needsMember = kind === "deposit" || kind === "withdrawal";
     $("tx-member-field").hidden = !needsMember;
     $("tx-category-field").hidden = kind !== "income" && kind !== "expense";
-    $("tx-nointerest-field").hidden = kind !== "loan";
     updateWithdrawBalanceHint();
   }
 
@@ -1604,7 +1535,6 @@
     $("tx-member").value = tx.member_name || "";
     $("tx-category").value = tx.category || "";
     $("tx-amount").value = String(tx.amount_gil);
-    $("tx-nointerest").value = String(tx.no_interest_days || 14);
     $("tx-details").value = tx.details || "";
     $("tx-scope").value = tx.scope || "";
     if (tx.scope === "pass_through") $("tx-advanced-details").open = true;
@@ -1638,15 +1568,6 @@
     toast(t("toast.auditReconcilePrefill"));
   }
 
-  function openLoanRepayModal(loan) {
-    openCreateTxModal();
-    $("tx-kind").value = "repayment";
-    syncTxDialogFields();
-    $("tx-member").value = loan.member;
-    $("tx-amount").value = String(loan.total_owed_gil);
-    updateTxAmountPreview();
-  }
-
   function openMemberWithdrawModal(memberName, asSubmission = false) {
     if (asSubmission) {
       openSubmitTxModal();
@@ -1670,8 +1591,6 @@
       consumables: { kind: "expense", cat: "Consumables Buying", scope: "" },
       housing_bid: { kind: "expense", cat: "Housing", scope: "pass_through" },
       housing_refund: { kind: "income", cat: "Housing", scope: "pass_through" },
-      loan: { kind: "loan", cat: "", scope: "" },
-      repayment: { kind: "repayment", cat: "", scope: "" },
     };
     const cfg = map[presetKey];
     if (!cfg) return;
@@ -2098,7 +2017,6 @@
       category: $("tx-category").value.trim(),
       tx_date: $("tx-date").value,
       amount_gil: amountGil,
-      no_interest_days: parseInt($("tx-nointerest").value || "0", 10),
       details: $("tx-details").value.trim(),
       delta_id: Number.isFinite(deltaID) && deltaID > 0 ? deltaID : null,
     };
@@ -2410,8 +2328,6 @@
     e.preventDefault();
     if (!e.target.reportValidity()) return;
     const goalGil = parseGilShorthand($("set-goal-gil").value, { allowZero: true }) ?? 0;
-    const loanPct = parseFloat($("set-loan-pct").value || "10");
-    const loanBps = Number.isFinite(loanPct) ? Math.max(0, Math.round(loanPct * 100)) : 1000;
     try {
       await api("/api/v1/settings", {
         method: "PUT",
@@ -2420,11 +2336,9 @@
           world: $("set-world").value.trim(),
           savings_goal_name: $("set-goal-name").value.trim(),
           savings_goal_gil: goalGil,
-          default_loan_daily_bps: loanBps,
           low_mrm_threshold: parseInt($("set-low-mrm").value || "0", 10),
           low_ceruleum_threshold: parseInt($("set-low-cer").value || "0", 10),
           enable_submarines: $("set-mod-subs").checked,
-          enable_loans: $("set-mod-loans").checked,
           enable_submissions: $("set-mod-subm").checked,
           enable_watchlist: $("set-mod-watch").checked,
           public_readonly: $("set-public-readonly").checked,

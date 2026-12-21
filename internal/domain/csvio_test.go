@@ -35,8 +35,11 @@ func TestParseGoogleSheetFormRecordCSVAndExport(t *testing.T) {
 	if res.Parsed[1].Kind != "legacy_investment" || res.Parsed[1].Scope != "pass_through" {
 		t.Fatalf("row 1 legacy investment unexpected: %+v", res.Parsed[1])
 	}
-	if res.Parsed[2].NoInterestDays != 365 {
-		t.Fatalf("row 2 no_interest_days = %d, want 365", res.Parsed[2].NoInterestDays)
+	if res.Parsed[2].Kind != "expense" || res.Parsed[2].Scope != "operating" || res.Parsed[2].Category != "Others" || res.Parsed[2].ChestFlowGil != -6_000_000 {
+		t.Fatalf("row 2 legacy loan unexpected: %+v", res.Parsed[2])
+	}
+	if res.Parsed[3].Kind != "income" || res.Parsed[3].Scope != "operating" || res.Parsed[3].Category != "Others" || res.Parsed[3].ChestFlowGil != 6_000_000 {
+		t.Fatalf("row 3 legacy repayment unexpected: %+v", res.Parsed[3])
 	}
 	if res.Parsed[4].Scope != "pass_through" || res.Parsed[4].Category != "Housing Lottery Refund" {
 		t.Fatalf("row 4 lottery refund unexpected: %+v", res.Parsed[4])

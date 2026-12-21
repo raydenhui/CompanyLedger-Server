@@ -256,6 +256,44 @@ CREATE TABLE IF NOT EXISTS discord_link_codes (
 CREATE INDEX IF NOT EXISTS idx_discord_link_codes_expires ON discord_link_codes(expires_at);
 `,
 	},
+	{
+		version: 5,
+		sql: `
+UPDATE transactions
+SET kind = 'expense',
+    scope = 'operating',
+    category = 'Others',
+    chest_flow_gil = -ABS(amount_gil),
+    asset_impact_gil = -ABS(amount_gil),
+    no_interest_days = 0,
+    details = CASE WHEN TRIM(details) = '' THEN 'Legacy Loan' ELSE details END
+WHERE kind = 'loan';
+
+UPDATE transactions
+SET kind = 'income',
+    scope = 'operating',
+    category = 'Others',
+    chest_flow_gil = ABS(amount_gil),
+    asset_impact_gil = ABS(amount_gil),
+    no_interest_days = 0,
+    details = CASE WHEN TRIM(details) = '' THEN 'Legacy Loan Repayment' ELSE details END
+WHERE kind = 'repayment';
+
+UPDATE pending_submissions
+SET kind = 'expense',
+    scope = 'operating',
+    category = 'Others',
+    no_interest_days = 0
+WHERE kind = 'loan';
+
+UPDATE pending_submissions
+SET kind = 'income',
+    scope = 'operating',
+    category = 'Others',
+    no_interest_days = 0
+WHERE kind = 'repayment';
+`,
+	},
 }
 
 func (s *Store) migrate() error {

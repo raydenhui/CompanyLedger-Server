@@ -55,7 +55,7 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
   already linked to a different profile).
 - `DELETE /api/v1/discord/links/{discord_user_id}` — unbinds a Discord user ID from its linked profile.
 - `GET /api/v1/discord/users/{discord_user_id}` — returns the bound profile (`username`,
-  `character_name`, `role`, `is_active`) and live `CharacterSelfSummary` (deposits, loans, pending submissions).
+  `character_name`, `role`, `is_active`) and live `CharacterSelfSummary` (deposits, withdrawals, pending submissions).
 - `POST /api/v1/discord/submissions` — submits a pending ledger proposal on behalf of an active
   bound Discord user when `enable_submissions` is enabled (`created_by` / `member_name` automatically
   default to the bound character name).
@@ -64,20 +64,19 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
 
 - `GET /api/v1/overview`
   - Computes from SQLite (including toggleable `modules` flags and FC Savings Goal):
-    - `total_assets_gil`, `chest_balance_gil`, `member_deposits_gil`, `member_withdrawals_gil`,
-      `outstanding_loans_gil`
+    - `total_assets_gil`, `chest_balance_gil`, `member_deposits_gil`, `member_withdrawals_gil`
     - `operating_income_gil`, `operating_expense_gil`, `net_operating_gil`
     - `housing_expense_gil`, `sub_net_gil`
     - `savings_goal_name`, `savings_goal_gil`, `pending_submissions_count`, `modules`
     - `latest_audit` (`audited_at`, `audited_by`, `actual_gil`, `expected_gil`, `variance_gil`, `status`)
-    - `reconciliation_ok` (boolean verifying `deposits + net_operating == chest_balance + loans`)
+    - `reconciliation_ok` (boolean verifying `deposits + net_operating == total_assets == chest_balance`)
 - `GET /api/v1/me/summary` (signed-in session) — returns bound character summary (`member` totals,
-  `active_loans`, recent matching transactions, and `pending_submissions` count).
+  recent matching transactions, and `pending_submissions` count).
 
-## Members & Loans
+## Members
 
 - `GET /api/v1/members`
-  - Returns member list (`is_active`, deposit totals, share %, loans, arrears) and active overdue loans.
+  - Returns member list (`is_active`, deposit totals, withdrawal totals, share %).
 - `POST /api/v1/members` — create, edit, or archive/restore FC member roster entries.
 - `DELETE /api/v1/members/{id}` — remove a member roster entry (officers cannot remove admins).
 
@@ -87,7 +86,7 @@ Dates use `YYYY-MM-DD`, and Gil amounts are signed/unsigned 64-bit integers.
   - Replaces `Ledger` and `FormRecord(Current)` polling. Supports `since_id` cursor so `fcfinance`
     can fetch only newly created transactions.
 - `POST /api/v1/transactions` — creates a ledger transaction (`deposit`, `withdrawal`/`withdraw`,
-  `income`, `expense`, `loan`, `repayment`, optional `pass_through` scope and optional `delta_id`
+  `income`, `expense`, optional `pass_through` scope and optional `delta_id`
   link). Withdrawals are capped at the member's net deposited balance (`deposits - withdrawals`).
 - `PUT /api/v1/transactions/{id}` (officer/admin only) — updates an existing transaction in place and
   recomputes chronological running chest balances.

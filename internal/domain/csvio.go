@@ -14,7 +14,6 @@ import (
 
 var (
 	zhDateRe = regexp.MustCompile(`(\d{4})年(\d{1,2})月(\d{1,2})日`)
-	digitsRe = regexp.MustCompile(`\d+`)
 )
 
 // CSVImportResult summarizes imported and skipped Google Form rows.
@@ -86,25 +85,32 @@ func parseFormRecordRow(row []string, actor string, now time.Time) (Transaction,
 	case "Loan or pay off":
 		action := col(7)
 		req.MemberName = col(6)
+		req.Scope = "operating"
+		req.Category = "Others"
 		if strings.EqualFold(action, "Loan") {
 			amt, err := parseFlexibleGil(col(10))
 			if err != nil {
 				return Transaction{}, false, err
 			}
-			req.Kind = "loan"
+			req.Kind = "expense"
 			req.TxDate = coalesceDate(parseFlexibleDate(col(8)), tsDate, now)
-			req.NoInterestDays = parseNoInterestDays(col(9))
 			req.AmountGil = amt
 			req.Details = col(11)
+			if req.Details == "" {
+				req.Details = "Legacy Loan"
+			}
 		} else {
 			amt, err := parseFlexibleGil(col(13))
 			if err != nil {
 				return Transaction{}, false, err
 			}
-			req.Kind = "repayment"
+			req.Kind = "income"
 			req.TxDate = coalesceDate(parseFlexibleDate(col(12)), tsDate, now)
 			req.AmountGil = amt
 			req.Details = col(14)
+			if req.Details == "" {
+				req.Details = "Legacy Loan Repayment"
+			}
 		}
 
 	case "Company investment":
@@ -241,28 +247,6 @@ func parseSignedFlexibleGil(raw string) (int64, error) {
 	return v, nil
 }
 
-func parseNoInterestDays(raw string) int {
-	low := strings.ToLower(strings.TrimSpace(raw))
-	if low == "" {
-		return 0
-	}
-	match := digitsRe.FindString(low)
-	if match == "" {
-		return 0
-	}
-	n, _ := strconv.Atoi(match)
-	switch {
-	case strings.Contains(low, "y") || strings.Contains(low, "年"):
-		return n * 365
-	case strings.Contains(low, "m") || strings.Contains(low, "月"):
-		return n * 30
-	case strings.Contains(low, "w") || strings.Contains(low, "週") || strings.Contains(low, "周"):
-		return n * 7
-	default:
-		return n
-	}
-}
-
 // sanitizeCSVCell neutralizes spreadsheet formula injection in exported text columns.
 func sanitizeCSVCell(s string) string {
 	if s == "" {
@@ -281,7 +265,7 @@ func WriteLedgerCSV(w io.Writer, orderedTxs []Transaction) error {
 	header := []string{
 		"ID", "Date", "Kind", "Category", "Scope", "Member",
 		"AmountGil", "ChestFlowGil", "AssetImpactGil", "ChestBalanceGil",
-		"NoInterestDays", "Details", "Source", "CreatedBy", "CreatedAt",
+		"Details", "Source", "CreatedBy", "CreatedAt",
 	}
 	if err := cw.Write(header); err != nil {
 		return err
@@ -298,7 +282,6 @@ func WriteLedgerCSV(w io.Writer, orderedTxs []Transaction) error {
 			strconv.FormatInt(tx.ChestFlowGil, 10),
 			strconv.FormatInt(tx.AssetImpactGil, 10),
 			strconv.FormatInt(tx.ChestBalance, 10),
-			strconv.Itoa(tx.NoInterestDays),
 			sanitizeCSVCell(tx.Details),
 			sanitizeCSVCell(tx.Source),
 			sanitizeCSVCell(tx.CreatedBy),

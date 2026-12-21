@@ -16,14 +16,14 @@ Players and Free Companies can choose the setup that fits their needs:
 
 ## Features
 
-- **Zero-plugin ready:** Works out of the box from any desktop or mobile browser. No Dalamud installation is required to manage submarines, workshop stock, FC Chest resources, loans, or audits.
+- **Zero-plugin ready:** Works out of the box from any desktop or mobile browser. No Dalamud installation is required to manage submarines, workshop stock, FC Chest resources, or audits.
 - **Single lightweight binary / container:** No external PostgreSQL, Redis, or Node build chain required (`mem_limit: 64m` in `docker-compose.yml`).
 - **Editorial Web UI embedded directly in the binary (7 languages, dark & light themes):**
   - Built-in language selector supporting English, Japanese (`日本語`), German (`Deutsch`), French (`Français`), Traditional Chinese (`繁體中文`), Simplified Chinese (`简体中文`), and Korean (`한국어`) with automatic browser detection.
   - **Overview:** Treasury Hero Band, Savings Goal meter, personalized **My Character** card, Chest Balance history & Operating Expense breakdown charts, and Workshop & Chest Check glance cards.
   - **Treasury (Ledger, Chest Checks & Submissions):** Searchable ledger with inline editing (`PUT /api/v1/transactions/{id}`), shorthand Gil entry (`450k`, `1.5m`, `2b`), bank-style member deposits and balance-guarded withdrawals (`withdrawal`), guided preset chips, 1-click audit variance reconciliation, and a Member Submissions approval queue.
   - **Workshop:** Manual 4-slot Submarine dispatch, return timers, & voyage logging (plus optional auto-sync from Dalamud), quick MRM/Ceruleum stock adjusters, low-stock threshold alerts, and an FC Chest Resource Watchlist.
-  - **Members & Loans:** Roster management (edit/archive), deposit share bars, and overdue loan compound-interest tracking with 1-click repayment.
+  - **Members:** Roster management (edit/archive), deposit balances, withdrawals, and share bars.
   - **Settings & Access:** Toggleable feature modules, shareable `?invite=` player registration links, CSV / standalone plugin JSON backup importer, scoped Bearer API keys, and Discord webhooks (including submarine return alerts).
 - **Timezone-aware timestamps:** Server logs and SQLite records follow the host machine's local timezone (`/etc/localtime` mount or `TZ` override), while the Web UI automatically formats dates and submarine return times in each visitor's browser timezone.
 - **Multi-user authentication, Discord binding & RBAC:** First-run local admin setup, invite-gated player self-registration with in-game character binding, self-service profile and password updates, zero-OAuth one-time code Discord binding (`CL-LINK-XXXX-XXXX` claimed via `/fc link`), plus optional Discord OAuth2 (`admin`, `officer`, and read-only `member` roles).

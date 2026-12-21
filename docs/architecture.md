@@ -71,13 +71,10 @@ the database stores full time-series history:
 - `free_companies`: `id`, `ffxiv_fc_id`, `name`, `world`, `currency_label`, `created_at`
 - `members`: `id`, `fc_id`, `character_name`, `discord_user_id`, `role` (`admin`, `officer`,
   `member`), `is_active`, `created_at`
-- `transactions`: `id`, `fc_id`, `kind` (`deposit`, `income`, `expense`, `loan`, `repayment`),
+- `transactions`: `id`, `fc_id`, `kind` (`deposit`, `withdrawal`, `income`, `expense`),
   `scope` (`member_capital`, `operating`, `pass_through`), `category`, `member_id` (nullable),
   `amount_gil`, `tx_date`, `details`, `created_by`, `source` (`web`, `plugin`, `discord`, `import`),
   `created_at`
-- `loans`: `id`, `fc_id`, `member_id`, `principal_gil`, `issued_date`, `no_interest_days`,
-  `daily_interest_bps` (default `1000` = 10%/day overdue, configurable per FC), `status` (`active`,
-  `paid`), `notes`
 - `chest_audits`: `id`, `fc_id`, `audited_at`, `audited_by`, `actual_gil`, `expected_gil`,
   `variance_gil`, `notes`, `source` (`web`, `plugin`, `discord`)
 - `gil_deltas`: `id`, `fc_id`, `observed_at`, `previous_gil`, `new_gil`, `delta_gil`,
@@ -101,9 +98,9 @@ the database stores full time-series history:
 - `discord_link_codes`: `code_hash` (SHA-256), `subject`, `user_id`, `created_at`, `expires_at`
   (single-use 10-minute codes generated in **Account** and claimed via Discord `/fc link`)
 - `fc_settings`: singleton settings including `savings_goal_name`, `savings_goal_gil`,
-  `enable_submarines`, `enable_loans`, `enable_submissions`, `enable_watchlist`,
+  `enable_submarines`, `enable_submissions`, `enable_watchlist`,
   `low_mrm_threshold`, `low_ceruleum_threshold`
-- `pending_submissions`: player-proposed deposits, expenses, or loans awaiting officer approval
+- `pending_submissions`: player-proposed deposits, withdrawals, or expenses awaiting officer approval
   (`status`: `pending`, `approved`, `rejected`)
 - `chest_resources`: shared FC Chest watchlist items (`name`, `category`, `quantity`, `target_quantity`, `unit`, `chest_tab`, `notes`)
 - `alert_state`: persistent alert key table preventing duplicate low-stock and submarine return webhook notifications

@@ -15,7 +15,6 @@ func TestComputeOverviewAndReconciliation(t *testing.T) {
 		{Kind: "income", Category: "sub", AmountGil: 500_000, TxDate: "2026-01-05", Details: "OJ salvage"},
 		{Kind: "expense", Category: "Housing", Scope: "pass_through", AmountGil: 20_000_000, TxDate: "2026-01-06", Details: "Lottery bid"},
 		{Kind: "income", Category: "Others", Scope: "pass_through", AmountGil: 20_000_000, TxDate: "2026-01-11", Details: "Lottery refund"},
-		{Kind: "loan", MemberName: "Urianger Augurelt", AmountGil: 1_000_000, TxDate: "2026-01-12", NoInterestDays: 10},
 	}
 
 	var txs []Transaction
@@ -45,40 +44,36 @@ func TestComputeOverviewAndReconciliation(t *testing.T) {
 	if ov.TotalAssetsGil != 9_500_000 {
 		t.Fatalf("total assets = %d, want 9500000", ov.TotalAssetsGil)
 	}
-	if ov.OutstandingLoansGil != 1_000_000 || ov.ActiveLoanCount != 1 {
-		t.Fatalf("loans = %d (%d active), want 1000000 (1)", ov.OutstandingLoansGil, ov.ActiveLoanCount)
-	}
-	if ov.ChestBalanceGil != 8_500_000 {
-		t.Fatalf("chest balance = %d, want 8500000", ov.ChestBalanceGil)
+	if ov.ChestBalanceGil != 9_500_000 {
+		t.Fatalf("chest balance = %d, want 9500000", ov.ChestBalanceGil)
 	}
 	if ov.HousingSubNetGil != 5_500_000 {
 		t.Fatalf("housing+sub net = %d, want 5500000", ov.HousingSubNetGil)
 	}
 }
 
-func TestComputeMembersAndLoansOverdueInterest(t *testing.T) {
+func TestComputeMembersAndRejectRemovedLoanKinds(t *testing.T) {
 	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
-	tx1, _ := NormalizeTransaction(TransactionCreateRequest{
+	for _, removed := range []string{"loan", "repayment", "repay"} {
+		if _, err := NormalizeTransaction(TransactionCreateRequest{
+			Kind: removed, MemberName: "Urianger Augurelt", AmountGil: 1_000_000, TxDate: "2026-12-01",
+		}, "test", now); err == nil {
+			t.Fatalf("expected NormalizeTransaction(%q) to fail after loan removal", removed)
+		}
+	}
+
+	tx1, err := NormalizeTransaction(TransactionCreateRequest{
 		Kind: "deposit", MemberName: "Tataru Taru", AmountGil: 3_000_000, TxDate: "2026-12-01",
 	}, "test", now)
-	tx2, _ := NormalizeTransaction(TransactionCreateRequest{
-		Kind: "loan", MemberName: "Urianger Augurelt", AmountGil: 1_000_000, TxDate: "2026-12-01", NoInterestDays: 9,
-	}, "test", now)
-	// Due date 2026-12-10 -> 2 overdue days at 10%/day -> 1,000,000 * 1.1^2 = 1,210,000
-	resp := ComputeMembersAndLoans(nil, []Transaction{tx1, tx2}, 1000, now)
-
-	if len(resp.ActiveLoans) != 1 {
-		t.Fatalf("active loans = %d, want 1", len(resp.ActiveLoans))
+	if err != nil {
+		t.Fatalf("deposit normalize: %v", err)
 	}
-	loan := resp.ActiveLoans[0]
-	if loan.OverdueDays != 2 {
-		t.Fatalf("overdue days = %d, want 2", loan.OverdueDays)
+	resp := ComputeMembers(nil, []Transaction{tx1})
+	if len(resp.Members) != 1 || resp.Members[0].TotalDeposit != 3_000_000 || resp.Members[0].SharePercent != 100.0 {
+		t.Fatalf("unexpected members response: %+v", resp)
 	}
-	if loan.TotalOwedGil != 1_210_000 {
-		t.Fatalf("total owed = %d, want 1210000", loan.TotalOwedGil)
-	}
-	if resp.Total.Status != "Has Arrears" {
-		t.Fatalf("total status = %q, want Has Arrears", resp.Total.Status)
+	if resp.Total.TotalDeposit != 3_000_000 || resp.Total.DepositCount != 1 {
+		t.Fatalf("unexpected total: %+v", resp.Total)
 	}
 }
 
@@ -185,7 +180,7 @@ func TestWithdrawalBankAccountingAndShares(t *testing.T) {
 		t.Fatalf("unexpected totals: chest=%d assets=%d", ov.ChestBalanceGil, ov.TotalAssetsGil)
 	}
 
-	memResp := ComputeMembersAndLoans(nil, ordered, 1000, now)
+	memResp := ComputeMembers(nil, ordered)
 	if len(memResp.Members) != 2 {
 		t.Fatalf("expected 2 merged case-insensitive members, got %d: %+v", len(memResp.Members), memResp.Members)
 	}

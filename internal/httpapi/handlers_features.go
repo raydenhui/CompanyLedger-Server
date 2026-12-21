@@ -397,10 +397,6 @@ func (s *Server) handleDeleteResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) buildSelfSummary(charName string, userID int64) (domain.CharacterSelfSummary, error) {
-	settings, err := s.store.GetSettings()
-	if err != nil {
-		return domain.CharacterSelfSummary{}, err
-	}
 	roster, err := s.store.ListMembers()
 	if err != nil {
 		return domain.CharacterSelfSummary{}, err
@@ -409,7 +405,7 @@ func (s *Server) buildSelfSummary(charName string, userID int64) (domain.Charact
 	if err != nil {
 		return domain.CharacterSelfSummary{}, err
 	}
-	computed := domain.ComputeMembersAndLoans(roster, txs, settings.DefaultLoanDailyBps, s.now())
+	computed := domain.ComputeMembers(roster, txs)
 
 	var mine *domain.MemberFinancialSummary
 	for i := range computed.Members {
@@ -417,12 +413,6 @@ func (s *Server) buildSelfSummary(charName string, userID int64) (domain.Charact
 			m := computed.Members[i]
 			mine = &m
 			break
-		}
-	}
-	loans := []domain.ActiveLoanSummary{}
-	for _, l := range computed.ActiveLoans {
-		if strings.EqualFold(l.Member, charName) {
-			loans = append(loans, l)
 		}
 	}
 	recent := []domain.Transaction{}
@@ -442,7 +432,6 @@ func (s *Server) buildSelfSummary(charName string, userID int64) (domain.Charact
 	return domain.CharacterSelfSummary{
 		CharacterName:      charName,
 		Member:             mine,
-		ActiveLoans:        loans,
 		RecentTransactions: recent,
 		PendingSubmissions: pendingCount,
 	}, nil

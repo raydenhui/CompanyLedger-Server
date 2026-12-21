@@ -153,10 +153,9 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 		Scope          string `json:"scope,omitempty"`
 		Category       string `json:"category,omitempty"`
 		MemberName     string `json:"member_name,omitempty"`
-		AmountGil      int64  `json:"amount_gil"`
-		TxDate         string `json:"tx_date,omitempty"`
-		NoInterestDays int    `json:"no_interest_days,omitempty"`
-		Details        string `json:"details,omitempty"`
+		AmountGil     int64  `json:"amount_gil"`
+		TxDate        string `json:"tx_date,omitempty"`
+		Details       string `json:"details,omitempty"`
 	}
 	if status, err := decodeJSON(w, r, &req, 64<<10); err != nil {
 		writeError(w, status, err.Error())
@@ -210,11 +209,10 @@ func (s *Server) handleDiscordCreateSubmission(w http.ResponseWriter, r *http.Re
 		Scope:          req.Scope,
 		Category:       req.Category,
 		MemberName:     memberName,
-		AmountGil:      req.AmountGil,
-		TxDate:         req.TxDate,
-		NoInterestDays: req.NoInterestDays,
-		Details:        req.Details,
-		Source:         "discord",
+		AmountGil:  req.AmountGil,
+		TxDate:     req.TxDate,
+		Details:    req.Details,
+		Source:     "discord",
 	}
 	norm, err := domain.NormalizeTransaction(txReq, actorName, s.now())
 	if err != nil {
