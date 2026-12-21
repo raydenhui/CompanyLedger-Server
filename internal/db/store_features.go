@@ -381,9 +381,9 @@ func (s *Store) CreateSubmission(userID int64, submitterName string, tx domain.T
 		INSERT INTO pending_submissions
 		(submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
 		 amount_gil, no_interest_days, details, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'pending', ?)
 	`, userID, strings.TrimSpace(submitterName), tx.TxDate, tx.Kind, tx.Category, tx.Scope,
-		tx.MemberName, tx.AmountGil, tx.NoInterestDays, tx.Details, ts)
+		tx.MemberName, tx.AmountGil, tx.Details, ts)
 	if err != nil {
 		return domain.PendingSubmission{}, err
 	}
@@ -399,12 +399,12 @@ func (s *Store) getSubmissionByID(id int64) (domain.PendingSubmission, error) {
 	var approvedID sql.NullInt64
 	err := s.sql.QueryRow(`
 		SELECT id, submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
-		       amount_gil, no_interest_days, details, status, reviewed_by, reviewed_at, review_note,
+		       amount_gil, details, status, reviewed_by, reviewed_at, review_note,
 		       approved_transaction_id, created_at
 		FROM pending_submissions WHERE id = ?
 	`, id).Scan(
 		&p.ID, &p.SubmittedByUserID, &p.SubmittedByName, &p.TxDate, &p.Kind, &p.Category,
-		&p.Scope, &p.MemberName, &p.AmountGil, &p.NoInterestDays, &p.Details, &p.Status,
+		&p.Scope, &p.MemberName, &p.AmountGil, &p.Details, &p.Status,
 		&p.ReviewedBy, &p.ReviewedAt, &p.ReviewNote, &approvedID, &p.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -437,7 +437,7 @@ func (s *Store) ListSubmissions(statusFilter string, onlyUserID int64) ([]domain
 	}
 	query := `
 		SELECT id, submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name,
-		       amount_gil, no_interest_days, details, status, reviewed_by, reviewed_at, review_note,
+		       amount_gil, details, status, reviewed_by, reviewed_at, review_note,
 		       approved_transaction_id, created_at
 		FROM pending_submissions`
 	if len(where) > 0 {
@@ -458,7 +458,7 @@ func (s *Store) ListSubmissions(statusFilter string, onlyUserID int64) ([]domain
 		var approvedID sql.NullInt64
 		if err := rows.Scan(
 			&p.ID, &p.SubmittedByUserID, &p.SubmittedByName, &p.TxDate, &p.Kind, &p.Category,
-			&p.Scope, &p.MemberName, &p.AmountGil, &p.NoInterestDays, &p.Details, &p.Status,
+			&p.Scope, &p.MemberName, &p.AmountGil, &p.Details, &p.Status,
 			&p.ReviewedBy, &p.ReviewedAt, &p.ReviewNote, &approvedID, &p.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -492,11 +492,11 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 	var p domain.PendingSubmission
 	err = dbTx.QueryRow(`
 		SELECT id, submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope,
-		       member_name, amount_gil, no_interest_days, details, status, created_at
+		       member_name, amount_gil, details, status, created_at
 		FROM pending_submissions WHERE id = ?
 	`, id).Scan(
 		&p.ID, &p.SubmittedByUserID, &p.SubmittedByName, &p.TxDate, &p.Kind, &p.Category,
-		&p.Scope, &p.MemberName, &p.AmountGil, &p.NoInterestDays, &p.Details, &p.Status, &p.CreatedAt,
+		&p.Scope, &p.MemberName, &p.AmountGil, &p.Details, &p.Status, &p.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.PendingSubmission{}, domain.Transaction{}, ErrNotFound
@@ -509,15 +509,14 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 	}
 
 	norm, err := domain.NormalizeTransaction(domain.TransactionCreateRequest{
-		Kind:           p.Kind,
-		Scope:          p.Scope,
-		Category:       p.Category,
-		MemberName:     p.MemberName,
-		AmountGil:      p.AmountGil,
-		TxDate:         p.TxDate,
-		NoInterestDays: p.NoInterestDays,
-		Details:        p.Details,
-		Source:         txSource,
+		Kind:       p.Kind,
+		Scope:      p.Scope,
+		Category:   p.Category,
+		MemberName: p.MemberName,
+		AmountGil:  p.AmountGil,
+		TxDate:     p.TxDate,
+		Details:    p.Details,
+		Source:     txSource,
 	}, reviewer, now)
 	if err != nil {
 		return domain.PendingSubmission{}, domain.Transaction{}, err
@@ -537,9 +536,9 @@ func (s *Store) ApproveSubmission(id int64, reviewer, txSource string, now time.
 		INSERT INTO transactions
 		(tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		 asset_impact_gil, no_interest_days, details, source, created_by, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
 	`, norm.TxDate, norm.Kind, norm.Category, norm.Scope, norm.MemberName, norm.AmountGil,
-		norm.ChestFlowGil, norm.AssetImpactGil, norm.NoInterestDays, norm.Details,
+		norm.ChestFlowGil, norm.AssetImpactGil, norm.Details,
 		norm.Source, norm.CreatedBy, norm.CreatedAt)
 	if err != nil {
 		return domain.PendingSubmission{}, domain.Transaction{}, err
@@ -815,19 +814,23 @@ func parseLocalKind(raw any) string {
 		switch int(v) {
 		case 0:
 			return "deposit"
-		case 1:
+		case 1, 4:
 			return "income"
-		case 2:
+		case 2, 3:
 			return "expense"
-		case 3:
-			return "loan"
-		case 4:
-			return "repayment"
 		case 5:
 			return "withdrawal"
 		}
 	case string:
-		return strings.ToLower(strings.TrimSpace(v))
+		low := strings.ToLower(strings.TrimSpace(v))
+		switch low {
+		case "loan":
+			return "expense"
+		case "repay", "repayment":
+			return "income"
+		default:
+			return low
+		}
 	}
 	return ""
 }
@@ -842,15 +845,14 @@ func (s *Store) ImportLocalBackup(req domain.LocalBackupImportRequest, actor str
 			continue
 		}
 		norm, nerr := domain.NormalizeTransaction(domain.TransactionCreateRequest{
-			Kind:           kind,
-			Scope:          rawTx.Scope,
-			Category:       rawTx.Category,
-			MemberName:     rawTx.MemberName,
-			AmountGil:      rawTx.AmountGil,
-			TxDate:         rawTx.TxDate,
-			NoInterestDays: rawTx.NoInterestDays,
-			Details:        rawTx.Details,
-			Source:         "import",
+			Kind:       kind,
+			Scope:      rawTx.Scope,
+			Category:   rawTx.Category,
+			MemberName: rawTx.MemberName,
+			AmountGil:  rawTx.AmountGil,
+			TxDate:     rawTx.TxDate,
+			Details:    rawTx.Details,
+			Source:     "import",
 		}, actor, now)
 		if nerr != nil {
 			skipped++

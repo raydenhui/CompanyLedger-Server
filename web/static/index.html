@@ -147,7 +147,7 @@
             <span data-i18n="nav.workshop">Workshop</span>
           </button>
           <button type="button" class="nav-item" data-view="members">
-            <span data-i18n="nav.members">Members &amp; Loans</span>
+            <span data-i18n="nav.members">Members</span>
           </button>
           <button type="button" class="nav-item admin-only" data-view="settings">
             <span data-i18n="nav.settings">Settings</span>
@@ -322,8 +322,6 @@
                     <option value="withdrawal" data-i18n="kind.withdrawal">Withdrawal</option>
                     <option value="income" data-i18n="kind.income">Income</option>
                     <option value="expense" data-i18n="kind.expense">Expense</option>
-                    <option value="loan" data-i18n="kind.loan">Loan</option>
-                    <option value="repayment" data-i18n="kind.repayment">Repayment</option>
                     <option value="legacy_investment" data-i18n="kind.legacy_investment">Legacy Investment</option>
                   </select>
                   <select id="ledger-scope-filter" aria-label="Filter by scope" data-i18n-aria-label="ledger.scopeFilterAria">
@@ -524,42 +522,28 @@
           </article>
         </section>
 
-        <!-- View 4: Members & Loans -->
+        <!-- View 4: Members -->
         <section id="view-members" class="stack" hidden>
-          <div class="split-grid">
-            <article class="card">
-              <div class="card-head">
-                <h2 data-i18n="members.title">Member Contributions &amp; Roster</h2>
-                <button type="button" id="btn-add-member" class="btn btn-primary btn-sm writer-only" data-i18n="members.addBtn">+ Member</button>
-              </div>
-              <div class="table-wrap">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col" data-i18n="tbl.member">Member</th>
-                      <th scope="col" class="num" data-i18n="tbl.totalDeposit">Total Deposit</th>
-                      <th scope="col" class="num" data-i18n="tbl.withdrawn">Withdrawn</th>
-                      <th scope="col" data-i18n="tbl.share">Share</th>
-                      <th scope="col" class="num" data-i18n="tbl.borrowed">Borrowed</th>
-                      <th scope="col" class="num" data-i18n="tbl.repaid">Repaid</th>
-                      <th scope="col" class="num" data-i18n="tbl.arrears">Arrears</th>
-                      <th scope="col" data-i18n="tbl.status">Status</th>
-                      <th scope="col" class="writer-only" data-i18n="tbl.actions">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="members-body"></tbody>
-                </table>
-              </div>
-            </article>
-
-            <article class="card loans-mod-only">
-              <div class="card-head">
-                <h2 data-i18n="members.loansTitle">Active Loans &amp; Overdue Interest</h2>
-                <span id="loans-rate-badge" class="badge">10% / day overdue</span>
-              </div>
-              <div id="active-loans-box"></div>
-            </article>
-          </div>
+          <article class="card">
+            <div class="card-head">
+              <h2 data-i18n="members.title">Member Contributions &amp; Roster</h2>
+              <button type="button" id="btn-add-member" class="btn btn-primary btn-sm writer-only" data-i18n="members.addBtn">+ Member</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col" data-i18n="tbl.member">Member</th>
+                    <th scope="col" class="num" data-i18n="tbl.totalDeposit">Total Deposit</th>
+                    <th scope="col" class="num" data-i18n="tbl.withdrawn">Withdrawn</th>
+                    <th scope="col" data-i18n="tbl.share">Share</th>
+                    <th scope="col" class="writer-only" data-i18n="tbl.actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="members-body"></tbody>
+              </table>
+            </div>
+          </article>
         </section>
 
         <!-- View 5: Settings (Admin Only) -->
@@ -600,10 +584,6 @@
                 </div>
                 <div class="form-grid">
                   <div class="field">
-                    <label for="set-loan-pct" data-i18n="settings.loanPctLabel">Overdue Loan Daily Interest (% / day)</label>
-                    <input id="set-loan-pct" type="number" min="0" max="100" step="0.1" required>
-                  </div>
-                  <div class="field">
                     <label for="set-low-mrm" data-i18n="settings.lowMrmLabel">Low MRM Alert Threshold</label>
                     <input id="set-low-mrm" type="number" min="0" max="99999" required>
                   </div>
@@ -618,7 +598,6 @@
                 <h3 class="text-sm" data-i18n="settings.modulesTitle">Enabled Modules</h3>
                 <div class="checks-row">
                   <label class="checkbox-row"><input id="set-mod-subs" type="checkbox"><span data-i18n="settings.modSubmarines">Submarines &amp; Workshop</span></label>
-                  <label class="checkbox-row"><input id="set-mod-loans" type="checkbox"><span data-i18n="settings.modLoans">Member Loans</span></label>
                   <label class="checkbox-row"><input id="set-mod-subm" type="checkbox"><span data-i18n="settings.modSubmissions">Member Report Queue (Officer Approval)</span></label>
                   <label class="checkbox-row"><input id="set-mod-watch" type="checkbox"><span data-i18n="settings.modWatchlist">FC Chest Resource Watchlist</span></label>
                 </div>
@@ -807,8 +786,6 @@
           <button type="button" class="chip-btn" data-preset="consumables" data-i18n="preset.consumables">Buy MRM / Tanks</button>
           <button type="button" class="chip-btn" data-preset="housing_bid" data-i18n="preset.housingBid">Housing Bid</button>
           <button type="button" class="chip-btn" data-preset="housing_refund" data-i18n="preset.housingRefund">Housing Refund</button>
-          <button type="button" class="chip-btn" data-preset="loan" data-i18n="preset.loan">Loan</button>
-          <button type="button" class="chip-btn" data-preset="repayment" data-i18n="preset.repayment">Repayment</button>
         </div>
       </div>
 
@@ -820,8 +797,6 @@
             <option value="withdrawal" data-i18n="txDlg.kindWithdrawal">Member Withdrawal</option>
             <option value="income" data-i18n="txDlg.kindIncome">Company Income</option>
             <option value="expense" data-i18n="txDlg.kindExpense">Company Expense</option>
-            <option value="loan" data-i18n="txDlg.kindLoan">Member Loan</option>
-            <option value="repayment" data-i18n="txDlg.kindRepayment">Loan Repayment</option>
           </select>
         </div>
         <div class="field">
@@ -856,11 +831,6 @@
         <input id="tx-amount" type="text" inputmode="decimal" required placeholder="450k or 1.5m" data-error="tx-amt-err">
         <span id="tx-amount-preview" class="muted text-sm"></span>
         <span id="tx-amt-err" class="error-msg" data-i18n="txDlg.amountError">Enter a positive integer Gil amount.</span>
-      </div>
-
-      <div class="field" id="tx-nointerest-field" hidden>
-        <label for="tx-nointerest" data-i18n="txDlg.noInterestLabel">No-Interest Period (Days)</label>
-        <input id="tx-nointerest" type="number" min="0" value="14">
       </div>
 
       <div class="field">

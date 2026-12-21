@@ -1,11 +1,16 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
+	"github.com/raydenhui/CompanyLedger-Server/internal/db"
 	"github.com/raydenhui/CompanyLedger-Server/internal/domain"
 )
 
@@ -577,5 +582,81 @@ func TestFeatures_WithdrawalGuardsDeleteImportAndImpersonation(t *testing.T) {
 	delDepRec := doReq(t, h, http.MethodDelete, fmt.Sprintf("/api/v1/transactions/%d", depID), nil, adminCookies, "")
 	if delDepRec.Code != http.StatusOK {
 		t.Fatalf("delete deposit after withdrawal removal = %d: %s", delDepRec.Code, delDepRec.Body.String())
+	}
+}
+
+func TestMigrationV5_ConvertsLegacyLoansToOperatingExpenseAndIncome(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Bootstrap schema first, then roll back migration marker 5 and insert legacy loan/repayment rows.
+	st, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("initial open: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("initial close: %v", err)
+	}
+
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("raw open: %v", err)
+	}
+	_, err = raw.Exec(`
+		DELETE FROM schema_migrations WHERE version = 5;
+		INSERT INTO transactions (tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil, asset_impact_gil, no_interest_days, details, source, created_by, created_at)
+		VALUES
+			('2026-01-01', 'deposit', 'Member Deposit', 'member_capital', 'Krile Baldesion', 10000000, 10000000, 10000000, 0, '', 'import', 'admin', '2026-01-01T00:00:00Z'),
+			('2026-01-02', 'loan', 'Loan Issued', 'pass_through', 'Tataru Taru', 2000000, -2000000, 0, 14, '', 'import', 'admin', '2026-01-02T00:00:00Z'),
+			('2026-01-03', 'repayment', 'Loan Repayment', 'pass_through', 'Tataru Taru', 500000, 500000, 0, 0, 'Partial', 'import', 'admin', '2026-01-03T00:00:00Z');
+		INSERT INTO pending_submissions (submitted_by_user_id, submitted_by_name, tx_date, kind, category, scope, member_name, amount_gil, no_interest_days, details, status, created_at)
+		VALUES
+			(1, 'Tataru Taru', '2026-01-04', 'loan', 'Loan Issued', 'pass_through', 'Tataru Taru', 100000, 7, '', 'pending', '2026-01-04T00:00:00Z'),
+			(1, 'Tataru Taru', '2026-01-05', 'repayment', 'Loan Repayment', 'pass_through', 'Tataru Taru', 50000, 0, '', 'pending', '2026-01-05T00:00:00Z');
+	`)
+	if err != nil {
+		t.Fatalf("seed legacy rows: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("raw close: %v", err)
+	}
+
+	// Reopening runs migration v5 automatically.
+	migrated, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("migrated open: %v", err)
+	}
+	defer migrated.Close()
+
+	txs, err := migrated.ListOrderedTransactions()
+	if err != nil {
+		t.Fatalf("list transactions: %v", err)
+	}
+	if len(txs) != 3 {
+		t.Fatalf("tx count = %d, want 3", len(txs))
+	}
+	if txs[1].Kind != "expense" || txs[1].Scope != "operating" || txs[1].Category != "Others" || txs[1].ChestFlowGil != -2_000_000 || txs[1].AssetImpactGil != -2_000_000 || txs[1].Details != "Legacy Loan" {
+		t.Fatalf("migrated loan tx unexpected: %+v", txs[1])
+	}
+	if txs[2].Kind != "income" || txs[2].Scope != "operating" || txs[2].Category != "Others" || txs[2].ChestFlowGil != 500_000 || txs[2].AssetImpactGil != 500_000 || txs[2].Details != "Partial" {
+		t.Fatalf("migrated repayment tx unexpected: %+v", txs[2])
+	}
+
+	settings, err := migrated.GetSettings()
+	if err != nil {
+		t.Fatalf("get settings: %v", err)
+	}
+	ov := domain.ComputeOverview(settings, txs, nil)
+	if !ov.ReconciliationOK || ov.ChestBalanceGil != 8_500_000 || ov.TotalAssetsGil != 8_500_000 {
+		t.Fatalf("unexpected overview after migration v5: %+v", ov)
+	}
+
+	subms, err := migrated.ListSubmissions("all", 0)
+	if err != nil {
+		t.Fatalf("list submissions: %v", err)
+	}
+	for _, s := range subms {
+		if s.Kind == "loan" || s.Kind == "repayment" {
+			t.Fatalf("found unmigrated submission kind: %+v", s)
+		}
 	}
 }

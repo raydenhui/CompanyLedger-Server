@@ -50,7 +50,7 @@ func formatGilCommas(n int64) string {
 
 func insufficientBalanceError(member string, available, requested int64) error {
 	return fmt.Errorf(
-		"%w: %s has %s Gil available to withdraw (requested %s Gil); use a loan to borrow more",
+		"%w: %s has %s Gil available to withdraw (requested %s Gil)",
 		ErrInsufficientBalance,
 		strings.TrimSpace(member),
 		formatGilCommas(max(0, available)),
@@ -124,22 +124,21 @@ func (s *Store) SetAdminPasswordHash(hash string) error {
 // GetSettings returns the current FC settings.
 func (s *Store) GetSettings() (domain.FCSettings, error) {
 	var out domain.FCSettings
-	var pub, enSub, enLoan, enSubm, enWatch int
+	var pub, enSub, enSubm, enWatch int
 	err := s.sql.QueryRow(`
-		SELECT fc_name, world, default_loan_daily_bps, public_readonly,
+		SELECT fc_name, world, public_readonly,
 		       savings_goal_name, savings_goal_gil,
-		       enable_submarines, enable_loans, enable_submissions, enable_watchlist,
+		       enable_submarines, enable_submissions, enable_watchlist,
 		       low_mrm_threshold, low_ceruleum_threshold
 		FROM fc_settings WHERE id = 1
 	`).Scan(
-		&out.FCName, &out.World, &out.DefaultLoanDailyBps, &pub,
+		&out.FCName, &out.World, &pub,
 		&out.SavingsGoalName, &out.SavingsGoalGil,
-		&enSub, &enLoan, &enSubm, &enWatch,
+		&enSub, &enSubm, &enWatch,
 		&out.LowMRMThreshold, &out.LowCeruleumThreshold,
 	)
 	out.PublicReadOnly = pub != 0
 	out.EnableSubmarines = enSub != 0
-	out.EnableLoans = enLoan != 0
 	out.EnableSubmissions = enSubm != 0
 	out.EnableWatchlist = enWatch != 0
 	return out, err
@@ -150,12 +149,6 @@ func (s *Store) UpdateSettings(in domain.FCSettings) (domain.FCSettings, error) 
 	name := strings.TrimSpace(in.FCName)
 	if name == "" {
 		name = "Free Company"
-	}
-	bps := in.DefaultLoanDailyBps
-	if bps < 0 {
-		bps = 0
-	} else if bps > 10000 {
-		bps = 10000
 	}
 	goalGil := in.SavingsGoalGil
 	if goalGil < 0 {
@@ -183,14 +176,14 @@ func (s *Store) UpdateSettings(in domain.FCSettings) (domain.FCSettings, error) 
 	}
 	_, err := s.sql.Exec(`
 		UPDATE fc_settings
-		SET fc_name = ?, world = ?, default_loan_daily_bps = ?, public_readonly = ?,
+		SET fc_name = ?, world = ?, default_loan_daily_bps = 0, public_readonly = ?,
 		    savings_goal_name = ?, savings_goal_gil = ?,
-		    enable_submarines = ?, enable_loans = ?, enable_submissions = ?, enable_watchlist = ?,
+		    enable_submarines = ?, enable_loans = 0, enable_submissions = ?, enable_watchlist = ?,
 		    low_mrm_threshold = ?, low_ceruleum_threshold = ?
 		WHERE id = 1
-	`, name, strings.TrimSpace(in.World), bps, btoi(in.PublicReadOnly),
+	`, name, strings.TrimSpace(in.World), btoi(in.PublicReadOnly),
 		strings.TrimSpace(in.SavingsGoalName), goalGil,
-		btoi(in.EnableSubmarines), btoi(in.EnableLoans), btoi(in.EnableSubmissions), btoi(in.EnableWatchlist),
+		btoi(in.EnableSubmarines), btoi(in.EnableSubmissions), btoi(in.EnableWatchlist),
 		mrmThresh, cerThresh)
 	if err != nil {
 		return domain.FCSettings{}, err
@@ -241,7 +234,7 @@ func (s *Store) SeedDefaultsIfEmpty(fcName string, publicReadOnly bool, adminPas
 func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 	rows, err := s.sql.Query(`
 		SELECT id, tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
-		       asset_impact_gil, no_interest_days, details, source, created_by, created_at,
+		       asset_impact_gil, details, source, created_by, created_at,
 		       updated_at, updated_by
 		FROM transactions
 		ORDER BY tx_date ASC, id ASC
@@ -257,7 +250,7 @@ func (s *Store) ListOrderedTransactions() ([]domain.Transaction, error) {
 		var t domain.Transaction
 		if err := rows.Scan(
 			&t.ID, &t.TxDate, &t.Kind, &t.Category, &t.Scope, &t.MemberName,
-			&t.AmountGil, &t.ChestFlowGil, &t.AssetImpactGil, &t.NoInterestDays,
+			&t.AmountGil, &t.ChestFlowGil, &t.AssetImpactGil,
 			&t.Details, &t.Source, &t.CreatedBy, &t.CreatedAt,
 			&t.UpdatedAt, &t.UpdatedBy,
 		); err != nil {
@@ -300,9 +293,9 @@ func (s *Store) CreateTransaction(tx domain.Transaction, linkDeltaID *int64) (do
 		INSERT INTO transactions
 		(tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		 asset_impact_gil, no_interest_days, details, source, created_by, created_at, dedupe_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 	`, tx.TxDate, tx.Kind, tx.Category, tx.Scope, tx.MemberName, tx.AmountGil,
-		tx.ChestFlowGil, tx.AssetImpactGil, tx.NoInterestDays, tx.Details,
+		tx.ChestFlowGil, tx.AssetImpactGil, tx.Details,
 		tx.Source, tx.CreatedBy, tx.CreatedAt, dedupe)
 	if err != nil {
 		return domain.Transaction{}, err
@@ -345,7 +338,7 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 		INSERT OR IGNORE INTO transactions
 		(tx_date, kind, category, scope, member_name, amount_gil, chest_flow_gil,
 		 asset_impact_gil, no_interest_days, details, source, created_by, created_at, dedupe_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return 0, 0, err
@@ -369,7 +362,7 @@ func (s *Store) ImportTransactions(txs []domain.Transaction) (imported int, skip
 		}
 		res, err := stmt.Exec(
 			t.TxDate, t.Kind, t.Category, t.Scope, t.MemberName, t.AmountGil,
-			t.ChestFlowGil, t.AssetImpactGil, t.NoInterestDays, t.Details,
+			t.ChestFlowGil, t.AssetImpactGil, t.Details,
 			t.Source, t.CreatedBy, t.CreatedAt, dedupe,
 		)
 		if err != nil {
@@ -476,11 +469,11 @@ func (s *Store) UpdateTransaction(id int64, tx domain.Transaction, actor string,
 		UPDATE transactions
 		SET tx_date = ?, kind = ?, category = ?, scope = ?, member_name = ?,
 		    amount_gil = ?, chest_flow_gil = ?, asset_impact_gil = ?,
-		    no_interest_days = ?, details = ?, updated_at = ?, updated_by = ?
+		    no_interest_days = 0, details = ?, updated_at = ?, updated_by = ?
 		WHERE id = ?
 	`, tx.TxDate, tx.Kind, tx.Category, tx.Scope, tx.MemberName,
 		tx.AmountGil, tx.ChestFlowGil, tx.AssetImpactGil,
-		tx.NoInterestDays, tx.Details, updatedAt, cleanActor, id)
+		tx.Details, updatedAt, cleanActor, id)
 	if err != nil {
 		return domain.Transaction{}, err
 	}

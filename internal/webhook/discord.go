@@ -77,8 +77,6 @@ func (d *Dispatcher) NotifyTransaction(fcName string, endpoints []domain.Webhook
 		color = 0xE74C3C
 	case "withdrawal":
 		color = 0xE67E22
-	case "loan":
-		color = 0xF39C12
 	}
 	fields := []map[string]any{
 		{"name": "Date", "value": tx.TxDate, "inline": true},

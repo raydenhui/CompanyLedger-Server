@@ -3,21 +3,18 @@ package domain
 // ModuleFlags toggles optional Web UI sections per Free Company.
 type ModuleFlags struct {
 	Submarines  bool `json:"submarines"`
-	Loans       bool `json:"loans"`
 	Submissions bool `json:"submissions"`
 	Watchlist   bool `json:"watchlist"`
 }
 
-// FCSettings holds mutable per-FC display, module, goal, and loan settings.
+// FCSettings holds mutable per-FC display, module, and savings goal settings.
 type FCSettings struct {
 	FCName               string `json:"fc_name"`
 	World                string `json:"world"`
-	DefaultLoanDailyBps  int64  `json:"default_loan_daily_bps"`
 	PublicReadOnly       bool   `json:"public_readonly"`
 	SavingsGoalName      string `json:"savings_goal_name"`
 	SavingsGoalGil       int64  `json:"savings_goal_gil"`
 	EnableSubmarines     bool   `json:"enable_submarines"`
-	EnableLoans          bool   `json:"enable_loans"`
 	EnableSubmissions    bool   `json:"enable_submissions"`
 	EnableWatchlist      bool   `json:"enable_watchlist"`
 	LowMRMThreshold      int    `json:"low_mrm_threshold"`
@@ -28,12 +25,10 @@ type FCSettings struct {
 type SettingsUpdateRequest struct {
 	FCName               *string `json:"fc_name,omitempty"`
 	World                *string `json:"world,omitempty"`
-	DefaultLoanDailyBps  *int64  `json:"default_loan_daily_bps,omitempty"`
 	PublicReadOnly       *bool   `json:"public_readonly,omitempty"`
 	SavingsGoalName      *string `json:"savings_goal_name,omitempty"`
 	SavingsGoalGil       *int64  `json:"savings_goal_gil,omitempty"`
 	EnableSubmarines     *bool   `json:"enable_submarines,omitempty"`
-	EnableLoans          *bool   `json:"enable_loans,omitempty"`
 	EnableSubmissions    *bool   `json:"enable_submissions,omitempty"`
 	EnableWatchlist      *bool   `json:"enable_watchlist,omitempty"`
 	LowMRMThreshold      *int    `json:"low_mrm_threshold,omitempty"`
@@ -100,7 +95,6 @@ type Transaction struct {
 	ChestFlowGil   int64  `json:"chest_flow_gil"`
 	AssetImpactGil int64  `json:"asset_impact_gil"`
 	ChestBalance   int64  `json:"chest_balance_gil"`
-	NoInterestDays int    `json:"no_interest_days"`
 	Details        string `json:"details"`
 	Source         string `json:"source"`
 	CreatedBy      string `json:"created_by"`
@@ -112,17 +106,16 @@ type Transaction struct {
 
 // TransactionCreateRequest represents incoming transaction payloads.
 type TransactionCreateRequest struct {
-	Kind           string `json:"kind"`
-	Scope          string `json:"scope,omitempty"`
-	Category       string `json:"category,omitempty"`
-	MemberName     string `json:"member_name,omitempty"`
-	AmountGil      int64  `json:"amount_gil"`
-	TxDate         string `json:"tx_date,omitempty"`
-	NoInterestDays int    `json:"no_interest_days,omitempty"`
-	Details        string `json:"details,omitempty"`
-	Source         string `json:"source,omitempty"`
-	CreatedBy      string `json:"created_by,omitempty"`
-	DeltaID        *int64 `json:"delta_id,omitempty"`
+	Kind       string `json:"kind"`
+	Scope      string `json:"scope,omitempty"`
+	Category   string `json:"category,omitempty"`
+	MemberName string `json:"member_name,omitempty"`
+	AmountGil  int64  `json:"amount_gil"`
+	TxDate     string `json:"tx_date,omitempty"`
+	Details    string `json:"details,omitempty"`
+	Source     string `json:"source,omitempty"`
+	CreatedBy  string `json:"created_by,omitempty"`
+	DeltaID    *int64 `json:"delta_id,omitempty"`
 }
 
 // ChestAudit is an append-only chest reconciliation record.
@@ -279,8 +272,6 @@ type OverviewResponse struct {
 	MemberDepositsGil       int64                  `json:"member_deposits_gil"`
 	ContributingMembers     int                    `json:"contributing_members"`
 	MemberWithdrawalsGil    int64                  `json:"member_withdrawals_gil"`
-	OutstandingLoansGil     int64                  `json:"outstanding_loans_gil"`
-	ActiveLoanCount         int                    `json:"active_loan_count"`
 	OperatingIncomeGil      int64                  `json:"operating_income_gil"`
 	OperatingExpenseGil     int64                  `json:"operating_expense_gil"`
 	NetOperatingGil         int64                  `json:"net_operating_gil"`
@@ -301,7 +292,7 @@ type OverviewResponse struct {
 	BalanceHistory          []BalancePoint         `json:"balance_history"`
 }
 
-// MemberFinancialSummary mirrors per-member contribution and loan totals.
+// MemberFinancialSummary mirrors per-member contribution and withdrawal totals.
 type MemberFinancialSummary struct {
 	ID              int64   `json:"id,omitempty"`
 	Name            string  `json:"name"`
@@ -315,28 +306,12 @@ type MemberFinancialSummary struct {
 	DepositCount    int     `json:"deposit_count"`
 	WithdrawalCount int     `json:"withdrawal_count"`
 	LastDeposit     string  `json:"last_deposit"`
-	Borrowed        int64   `json:"borrowed_gil"`
-	Repaid          int64   `json:"repaid_gil"`
-	Arrears         int64   `json:"arrears_gil"`
-	Status          string  `json:"status"`
 }
 
-// ActiveLoanSummary describes an unpaid member loan with overdue interest.
-type ActiveLoanSummary struct {
-	Member       string `json:"member"`
-	PrincipalGil int64  `json:"principal_gil"`
-	IssuedDate   string `json:"issued_date"`
-	DueDate      string `json:"due_date"`
-	OverdueDays  int    `json:"overdue_days"`
-	DailyBps     int64  `json:"daily_bps"`
-	TotalOwedGil int64  `json:"total_owed_gil"`
-}
-
-// MembersResponse carries roster totals, per-member stats, and active loans.
+// MembersResponse carries roster totals and per-member stats.
 type MembersResponse struct {
-	Total       MemberFinancialSummary   `json:"total"`
-	Members     []MemberFinancialSummary `json:"members"`
-	ActiveLoans []ActiveLoanSummary      `json:"active_loans"`
+	Total   MemberFinancialSummary   `json:"total"`
+	Members []MemberFinancialSummary `json:"members"`
 }
 
 // APIKeyRecord stores scoped Bearer credentials (never exposes key hash).
@@ -375,7 +350,6 @@ type PendingSubmission struct {
 	Scope                 string `json:"scope"`
 	MemberName            string `json:"member_name"`
 	AmountGil             int64  `json:"amount_gil"`
-	NoInterestDays        int    `json:"no_interest_days"`
 	Details               string `json:"details"`
 	Status                string `json:"status"`
 	ReviewedBy            string `json:"reviewed_by,omitempty"`
@@ -403,7 +377,6 @@ type ChestResource struct {
 type CharacterSelfSummary struct {
 	CharacterName      string                  `json:"character_name"`
 	Member             *MemberFinancialSummary `json:"member,omitempty"`
-	ActiveLoans        []ActiveLoanSummary     `json:"active_loans"`
 	RecentTransactions []Transaction           `json:"recent_transactions"`
 	PendingSubmissions int                     `json:"pending_submissions"`
 }
@@ -452,11 +425,10 @@ type LocalBackupImportRequest struct {
 		Kind           any    `json:"Kind"`
 		Scope          string `json:"Scope"`
 		Category       string `json:"Category"`
-		MemberName     string `json:"MemberName"`
-		AmountGil      int64  `json:"AmountGil"`
-		NoInterestDays int    `json:"NoInterestDays"`
-		Details        string `json:"Details"`
-		CreatedAtUtc   string `json:"CreatedAtUtc"`
+		MemberName   string `json:"MemberName"`
+		AmountGil    int64  `json:"AmountGil"`
+		Details      string `json:"Details"`
+		CreatedAtUtc string `json:"CreatedAtUtc"`
 	} `json:"Transactions"`
 	Audits []struct {
 		AuditedAtUtc string `json:"AuditedAtUtc"`

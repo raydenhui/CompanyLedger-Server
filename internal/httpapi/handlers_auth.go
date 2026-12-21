@@ -91,13 +91,11 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"registration_enabled":      inviteCode != "",
 		"savings_goal_name":         settings.SavingsGoalName,
 		"savings_goal_gil":          settings.SavingsGoalGil,
-		"default_loan_daily_bps":    settings.DefaultLoanDailyBps,
 		"low_mrm_threshold":         settings.LowMRMThreshold,
 		"low_ceruleum_threshold":    settings.LowCeruleumThreshold,
 		"pending_submissions_count": pendingCount,
 		"modules": domain.ModuleFlags{
 			Submarines:  settings.EnableSubmarines,
-			Loans:       settings.EnableLoans,
 			Submissions: settings.EnableSubmissions,
 			Watchlist:   settings.EnableWatchlist,
 		},
@@ -774,9 +772,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.World = *in.World
 	}
-	if in.DefaultLoanDailyBps != nil {
-		cur.DefaultLoanDailyBps = *in.DefaultLoanDailyBps
-	}
 	if in.PublicReadOnly != nil {
 		cur.PublicReadOnly = *in.PublicReadOnly
 	}
@@ -796,9 +791,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.EnableSubmarines != nil {
 		cur.EnableSubmarines = *in.EnableSubmarines
-	}
-	if in.EnableLoans != nil {
-		cur.EnableLoans = *in.EnableLoans
 	}
 	if in.EnableSubmissions != nil {
 		cur.EnableSubmissions = *in.EnableSubmissions

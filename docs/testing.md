@@ -7,8 +7,8 @@ contracts compatible with `CompanyLedger` and `nedyaR-cogs/fcfinance`, and resou
 
 Test pure domain logic without starting HTTP listeners or touching disk databases:
 
-- Ledger balance and treasury reconciliation (`deposits + net_operating == chest_balance + loans`)
-- Loan overdue compound-interest calculations and repayment allocations
+- Ledger balance and treasury reconciliation (`deposits + net_operating == total_assets == chest_balance`)
+- Member withdrawal balance caps and overdraft guards
 - Gil shorthand parsing/formatting (`ParseGil`: `450k`, `1.5m`, `2b`), category normalization, and Pass-Through scope handling
 - Google Sheet `FormRecord(Current)` CSV importer, UTF-8 CSV exporter, and `LocalLedgerData` JSON backup importer
 - Submarine voyage loot deduplication, alert claim deduplication, and MRM burn-rate math
@@ -32,7 +32,7 @@ Run full HTTP integration tests against an ephemeral SQLite database (`:memory:`
     accounts, expired code & duplicate Discord ID conflict (`409`), admin user Discord ID edits,
     disabled user checks, and strict `discord_bot` scope isolation (`plugin_sync` / `readonly` keys
     and member sessions rejected with `403`).
-- **End-to-end financial invariants:** Posting a sequence of deposits, loans, repayments, expenses,
+- **End-to-end financial invariants:** Posting a sequence of deposits, withdrawals, incomes, expenses,
   and chest audits produces exact expected balances and variances.
 - **Idempotency & concurrency:** Replaying identical `voyages` sync payloads or concurrent Chest
   audit posts never corrupts SQLite WAL state or duplicates loot rows.

@@ -36,11 +36,6 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
-	settings, err := s.store.GetSettings()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load settings")
-		return
-	}
 	roster, err := s.store.ListMembers()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load members")
@@ -51,7 +46,7 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load transactions")
 		return
 	}
-	writeJSON(w, http.StatusOK, domain.ComputeMembersAndLoans(roster, txs, settings.DefaultLoanDailyBps, s.now()))
+	writeJSON(w, http.StatusOK, domain.ComputeMembers(roster, txs))
 }
 
 func (s *Server) handleUpsertMember(w http.ResponseWriter, r *http.Request) {
